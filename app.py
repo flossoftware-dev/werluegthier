@@ -341,15 +341,9 @@ def handle_vote(event):
 @socketio.on('disconnect')
 def handle_disconnect():
     user_info = sid_to_username.pop(request.sid, None)
-    if user_info:
-        user_id, username = user_info
-        if username in connected_users and connected_users[username] == user_id:
-            del connected_users[username]
-            logger.info('%s disconnected' % username)
-            # IMPORTANT: Broadcast the updated user list to ALL remaining clients
-            emit('update_users', list(connected_users.keys()), broadcast=True)
-    change_times.pop(request.sid, None)  # free the rate-limit slots of this sid
-
+    if user_info and user_info in connected_users:
+        connected_users.remove(user_info)
+        socketio.emit('update_users', [u[1] for u in connected_users])
 
 if __name__ == '__main__':
     # Serves http://localhost:5000 in threading mode with WebSocket support.
