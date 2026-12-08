@@ -1,0 +1,31 @@
+/* =====================================================
+   Werluegthier - Session master (admin panel) UI
+   Loaded after styles.css; adds admin-only visual feedback
+   so the master's page is visually distinct from the user page.
+   ===================================================== */
+
+/* The master's control panel gets a stronger accent border */
+.session-master-panel {
+    border-left: 4px solid var(--accent-color);
+}
+
+/* Question panel for the master uses a warning-colour border */
+.question-panel {
+    border-left: 4px solid var(--warning-color);
+}
+
+/* The master's question-broadcast button is accent-coloured */
+#broadcast-question-btn {
+    background: var(--accent-color);
+}
+
+#broadcast-question-btn:hover {
+    background: #c0392b;
+    transform: translateY(-2px);
+    box-shadow: 0 4px 12px rgba(231,76,60,0.4);
+}
+
+/* Admin connection indicator is distinct from the user one */
+.admin-connection-status {
+    background: var(--warning-color);
+}

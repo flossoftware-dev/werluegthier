@@ -1,43 +1,81 @@
 <!DOCTYPE html>
 <html>
 <head>
-    <title>Welcome {{username}}</title>
+    <title>Werluegthier: {{ display_name or username }}</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/admin-panel.css') }}">
 </head>
-<body>
-    <h1>Current list of connected clients:</h1>
-    <ul>
-        {% for user in users %}
-            <li>{{ user }}</li>
-        {% endfor %}
-    </ul>
-    <form method="POST">
-        <input type="hidden" name="username" value="admin">
-        <button type="button" onclick="sendRedirect()">Start Session with connected users</button>    
-    </form>
+<body class="stage">
+    <div class="connection-status disconnected" id="connection-status">offline</div>
+
+    <div class="session-master-panel">
+        <h1>Session Master Control Panel</h1>
+
+        <h2>Current list of connected clients (<span id="user-count">0</span>):</h2>
+        <ul class="connected-users" id="user-list">
+            {% for user in users %}
+                <li>{{ user }}</li>
+            {% endfor %}
+        </ul>
+
+        <div class="background-selector">
+            <h2>Stage background</h2>
+
+            <div class="background-selector-row">
+                <label for="background-mode">Background mode</label>
+                <select id="background-mode">
+                    <option value="color">Solid color</option>
+                    <option value="class">Preset stage (CSS class)</option>
+                </select>
+            </div>
+
+            <div class="background-selector-row">
+                <label for="background-color">Color</label>
+                <input type="color" id="background-color"
+                       value="{% if background and background.background == 'color' %}{{ background.value }}{% else %}#667eea{% endif %}">
+            </div>
+
+            <div class="background-selector-row">
+                <label for="background-preset">Preset stage</label>
+                <select id="background-preset">
+                    <option value="">(none)</option>
+                    <option value="background-stage1">Stage 1 (gradient)</option>
+                    <option value="bg-color-red">Red stage</option>
+                    <option value="bg-color-blue">Blue studio</option>
+                    <option value="bg-color-green">Green stage</option>
+                    <option value="bg-color-purple">Purple stage</option>
+                    <option value="bg-color-orange">Orange stage</option>
+                    <option value="bg-color-dark">Dark stage</option>
+                    <option value="bg-color-light">Light stage</option>
+                </select>
+            </div>
+
+            <div class="background-status" id="background-status">Current stage: {{ background.background }} {{ background.value }}</div>
+        </div>
+
+        <div class="question-panel">
+            <h2>Current question</h2>
+            <div class="question-row">
+                <label for="question-input">Question</label>
+                <input type="text" id="question-input" maxlength="200">
+            </div>
+            <div class="vote-tally" id="vote-tally">No votes yet</div>
+        </div>
+
+        <div class="session-control-buttons">
+            <button class="btn btn-primary" id="apply-background-btn" type="button">Apply background for everyone</button>
+            <button class="btn btn-accent" id="start-session-btn" type="button">Start session with connected users</button>
+            <button class="btn btn-primary" id="broadcast-question-btn" type="button">Broadcast question</button>
+        </div>
+    </div>
 </body>
 <script>
-    var socket = io({
-        auth: {
-            username: "{{ username }}",
-            user_id: "{{ session['user_id'] }}"
-        }
-    });
-
-    socket.on('update_users', function(users) {
-        var ul = document.querySelector('ul');
-        ul.innerHTML = '';
-        users.forEach(function(user) {
-            var li = document.createElement('li');
-            li.textContent = user;
-            ul.appendChild(li);
-        });
-    });
-
-    function sendRedirect() {
-        socket.emit('start_sessions');
-    }
-    socket.on('redirect_event', function(url) {
-        window.location.href = url;
-    });
+    window.werluegthier = {
+        username: "{{ username }}",
+        user_id: "{{ session['user_id'] }}",
+        controls: true
+    };
 </script>
+<script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+<script>{% include 'socket_client.js' %}</script>
 </html>

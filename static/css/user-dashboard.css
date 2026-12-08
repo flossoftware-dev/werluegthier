@@ -1,0 +1,27 @@
+/* =====================================================
+   Werluegthier - User interface
+   Loaded after styles.css; adds user-session visual
+   indicators so the user page is visually distinct.
+   ===================================================== */
+
+/* User name badge uses the success colour (active participant) */
+.username-badge {
+    background: var(--success-color);
+    color: white;
+}
+
+/* User vote buttons use the success colour */
+.vote-btn {
+    background: var(--success-color);
+}
+
+.vote-btn:hover {
+    background: #1e8449;
+    transform: translateY(-2px);
+    box-shadow: 0 4px 12px rgba(39,174,96,0.4);
+}
+
+/* User content display is tighter for the stage view */
+.content-display {
+    padding: 30px;
+}

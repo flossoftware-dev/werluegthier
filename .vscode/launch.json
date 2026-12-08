@@ -1,0 +1,42 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Flask Backend",
+      "type": "python",
+      "request": "launch",
+      "module": "flask",
+      "env": {
+        "FLASK_APP": "app.py",
+        "FLASK_ENV": "development"
+      },
+      "args": [
+        "run",
+        "--host=0.0.0.0",
+        "--port=5000"
+      ],
+      "jinja": true,
+      "justMyCode": true,
+      "redirectOutput": true,
+      "stopOnEntry": false
+    },
+    {
+      "name": "Python: Debug Current File",
+      "type": "python",
+      "request": "launch",
+      "program": "${file}",
+      "console": "integratedTerminal",
+      "justMyCode": true
+    },
+    {
+      "name": "Flask + Frontend (Compound)",
+      "type": "compound",
+      "configurations": [
+        "Flask Backend"
+      ],
+      "preLaunchTask": "npm: dev",
+      "stopOnEntry": false
+    }
+  ],
+  "compounds": []
+}
