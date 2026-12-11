@@ -21,6 +21,8 @@
                 </p>
             </div>
 
+            <h2 class="turn-headline" id="turn-headline"></h2>
+
             <div class="arena-wrap">
                 <div class="user-arena" id="user-arena">
                     <div class="arena-center" id="arena-center"></div>
@@ -31,14 +33,22 @@
                 </div>
             </div>
 
-            <div class="question-display" id="question-display">Warte auf die Frage vom Sessionmaster...</div>
-            <div class="vote-options">
-                <button class="vote-btn" data-option="A" type="button">A</button>
-                <button class="vote-btn" data-option="B" type="button">B</button>
-                <button class="vote-btn" data-option="C" type="button">C</button>
-                <button class="vote-btn" data-option="D" type="button">D</button>
+            <div class="player-panel" id="question-area" style="display: none;">
+                <div class="question-display" id="question-display">Warte auf die Frage vom Sessionmaster...</div>
+                <div class="answer-row">
+                    <input type="text" class="answer-input" id="answer-input"
+                           maxlength="500" placeholder="Deine Antwort...">
+                    <button class="btn btn-accent" id="answer-send-btn" type="button">Antwort senden</button>
+                </div>
             </div>
-            <div class="vote-tally" id="vote-tally">Noch keine Stimmen</div>
+
+            <div class="judge-panel" id="judge-panel" style="display: none;">
+                <p class="judge-hint">Nicht dein Zug - wie war die Antwort?</p>
+                <div class="verdict-buttons">
+                    <button class="btn verdict-ok-btn" id="verdict-ok-btn" type="button">ok gut</button>
+                    <button class="btn verdict-peek-btn" id="verdict-peek-btn" type="button">Nachgeschaut!!!11elf</button>
+                </div>
+            </div>
         </div>
     </div>
 </body>

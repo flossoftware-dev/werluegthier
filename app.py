@@ -45,6 +45,11 @@ change_times = {}     # sid: recent change_background timestamps (rate limit)
 vote_counts = {}      # option: number of votes cast for the current question
 current_question = '' # the question currently on the stage
 ready_users = {}     # set of usernames that are ready (key present == ready)
+credits = {}         # username: game credits; every session starts at 0
+turn_order = []      # usernames in play order (session master excluded)
+turn_index = 0       # index into turn_order of the participant whose turn it is
+verdicts = {}        # username: 'ok' | 'peek' - judgment of a non-turn participant
+answers = {}         # username: answer text of the participant whose turn it is
 
 # ---------------------------------------------------------------------------
 # Shared session state
@@ -71,6 +76,8 @@ RATE_MAX_CHANGES = 5         # max accepted changes per window per sid
 SESSION_TIMEOUT_SECONDS = 1800  # auto-logout after 30 min of inactivity
 QUESTION_MAX_LEN = 200       # max length of a broadcast question
 VOTE_OPTIONS = ('A', 'B', 'C', 'D')  # the only vote options accepted
+ANSWER_MAX_LEN = 500         # max length of an answer from the player whose turn it is
+VERDICT_OPTIONS = ('ok', 'peek')  # the only judgments accepted from the other players
 
 
 def sanitize_background(event):
@@ -121,6 +128,21 @@ def is_admin(sid):
     """True if this socket belongs to the session master's identity."""
     info = sid_to_username.get(sid)
     return info is not None and info[1] == 'admin'
+
+
+def current_turn():
+    """The username of the participant whose turn it is, None if no session."""
+    if not turn_order:
+        return None
+    return turn_order[turn_index % len(turn_order)]
+
+
+def sid_of(username):
+    """The sid of the first socket of this participant, None if not connected."""
+    for sid, info in list(sid_to_username.items()):
+        if info[1] == username:
+            return sid
+    return None
 
 
 def ensure_identity(username):
@@ -273,6 +295,7 @@ def add_header(r):
 @socketio.on('start_sessions')
 def start_sessions_windows():
     """Start a session: only when every non-admin participant is ready."""
+    global turn_order, turn_index, current_question
     if not is_admin(request.sid):
         logger.warning('start_sessions rejected: %s is not the session master'
                        % (sid_to_username.get(request.sid)))
@@ -288,6 +311,19 @@ def start_sessions_windows():
         logger.warning('session start rejected: %s are not ready'
                        % ', '.join(not_ready))
         return
+    # Every session starts with a clean score board.
+    for username in list(connected_users):
+        credits[username] = 0
+    emit('update_credits', {'credits': dict(credits)}, broadcast=True)
+    # Round-based game: the first non-admin participant is up first, and the
+    # round starts without question, without answers and without judgments.
+    turn_order = [name for name in connected_users if name != 'admin']
+    turn_index = 0
+    verdicts.clear()
+    answers.clear()
+    current_question = ''
+    emit('update_turn', {'turn': current_turn()}, broadcast=True)
+    emit('update_verdicts', {'verdicts': {}}, broadcast=True)
     for sid, (user_id, username) in list(sid_to_username.items()):
         if username == 'admin':
             url = url_for('display_adminsession')
@@ -360,11 +396,17 @@ def handle_connect(auth=None):
         emit('update_users', list(connected_users.keys()), broadcast=True)
         # IMPORTANT: Bring the newcomer up to the stage the others already see.
         emit('update_background', dict(current_background))
-        # Bring the newcomer up to the question that is currently on the stage.
-        if current_question:
+        # Only the participant whose turn it is sees the current question.
+        if current_question and username == current_turn():
             emit('update_question', {'question': current_question})
+        # Bring the newcomer up to the running round.
+        emit('update_turn', {'turn': current_turn()})
+        emit('update_verdicts', {'verdicts': dict(verdicts)})
         # Bring the newcomer up to the readiness the others already see.
         emit('update_ready', {'ready': list(ready_users)}, broadcast=True)
+        # ...and up to the score board of the running session.
+        credits.setdefault(username, 0)
+        emit('update_credits', {'credits': dict(credits)}, broadcast=True)
 
 
 @socketio.on('current_background')
@@ -385,11 +427,19 @@ def broadcast_question(event):
         return  # unexpected payloads are dropped, not forwarded
     global current_question
     current_question = text
-    emit('update_question', {'question': text}, broadcast=True)
+    # Only the participant whose turn it is receives the question.
+    target_sid = sid_of(current_turn()) if current_turn() else None
+    if target_sid:
+        emit('update_question', {'question': text}, to=target_sid)
+    else:
+        logger.warning('question dropped: no participant is up')
+    # A new question means a new answer; the judgments of the round stay
+    # until the master passes the turn.
+    answers.clear()
     # Reset the vote tally for the new question.
     vote_counts.clear()
     emit('update_votes', {'tally': {}}, broadcast=True)
-    logger.info('question broadcast: %s' % text)
+    logger.info('question to %s: %s' % (current_turn(), text))
 
 
 @socketio.on('vote')
@@ -402,6 +452,62 @@ def handle_vote(event):
     vote_counts[option] = vote_counts.get(option, 0) + 1
     emit('update_votes', {'tally': dict(vote_counts)}, broadcast=True)
     logger.info('vote %s received' % option)
+
+
+@socketio.on('submit_answer')
+def handle_submit_answer(event):
+    """The participant whose turn it is sends their answer to the master."""
+    info = sid_to_username.get(request.sid)
+    if not info:
+        return
+    username = info[1]
+    if username != current_turn():
+        return  # only the participant whose turn it is may answer
+    text = event.get('answer', '') if isinstance(event, dict) else ''
+    if not isinstance(text, str):
+        return
+    text = text.strip()[:ANSWER_MAX_LEN]
+    if not text:
+        return
+    answers[username] = text
+    master_sid = sid_of('admin')
+    if master_sid:
+        emit('receive_answer', {'username': username, 'answer': text},
+             to=master_sid)
+    logger.info('answer of %s received' % username)
+
+
+@socketio.on('set_verdict')
+def handle_set_verdict(event):
+    """A participant who is not up judges the answer of the current player."""
+    info = sid_to_username.get(request.sid)
+    if not info:
+        return
+    username = info[1]
+    verdict = event.get('verdict', '') if isinstance(event, dict) else ''
+    if verdict not in VERDICT_OPTIONS:
+        return  # only 'ok' and 'peek' are accepted
+    if username == current_turn():
+        return  # the player whose turn it is does not judge themself
+    verdicts[username] = verdict
+    emit('update_verdicts', {'verdicts': dict(verdicts)}, broadcast=True)
+    logger.info('%s judged %s: %s' % (username, current_turn(), verdict))
+
+
+@socketio.on('next_turn')
+def handle_next_turn(event):
+    """Session master only: pass the turn to the next participant."""
+    if not is_admin(request.sid):
+        return
+    if not turn_order:
+        return
+    global turn_index
+    turn_index = (turn_index + 1) % len(turn_order)
+    verdicts.clear()
+    answers.clear()
+    emit('update_turn', {'turn': current_turn()}, broadcast=True)
+    emit('update_verdicts', {'verdicts': {}}, broadcast=True)
+    logger.info('turn passed to %s' % current_turn())
 
 
 @socketio.on('disconnect')

@@ -19,12 +19,22 @@
     var questionInput = document.getElementById('question-input');
     var questionBtn = document.getElementById('broadcast-question-btn');
     var tallyEl = document.getElementById('vote-tally');
-    var voteBtns = document.querySelectorAll('.vote-btn');
     var readyBtn = document.getElementById('make-ready-btn');
     var readyStatusEl = document.getElementById('ready-status');
     var readyCountEl = document.getElementById('ready-count');
     var readyState = cfg.ready || false;
     var lastReady = [];  // the readiness the server told us about last
+
+    // Round-based game: headline, answer bar and judgment buttons.
+    var turnHeadlineEl = document.getElementById('turn-headline');
+    var playerPanelEl = document.getElementById('question-area');
+    var answerInput = document.getElementById('answer-input');
+    var answerBtn = document.getElementById('answer-send-btn');
+    var judgePanelEl = document.getElementById('judge-panel');
+    var verdictOkBtn = document.getElementById('verdict-ok-btn');
+    var verdictPeekBtn = document.getElementById('verdict-peek-btn');
+    var answerLogEl = document.getElementById('answer-log');
+    var nextTurnBtn = document.getElementById('next-turn-btn');
 
     // The arena replaces the plain user list: one rectangle per connected
     // user, the sessionmaster fixed in the middle, the clients on a ring.
@@ -34,6 +44,9 @@
     var MASTER_NAME = 'admin';
     var arenaTiles = [];
     var allTiles = [];
+    var lastCredits = {};  // username -> credits, as the server reported them
+    var lastTurn = null;      // username of the participant whose turn it is
+    var lastVerdicts = {};    // username -> 'ok' | 'peek', as the server reported them
 
     // Re-space the ring whenever the arena is resized or the window changes.
     if (window.addEventListener) {
@@ -93,10 +106,21 @@
         nameEl.className = 'arena-name';
         nameEl.textContent = name;
 
+        // The game credits sit directly below the name.
+        var creditsEl = document.createElement('div');
+        creditsEl.className = 'arena-credits';
+        creditsEl.textContent = '0';
+
+        // The judgment of a judging participant, below the credits.
+        var verdictEl = document.createElement('div');
+        verdictEl.className = 'arena-verdict';
+
         var roleEl = document.createElement('div');
         roleEl.className = 'arena-role';
 
         tile.appendChild(nameEl);
+        tile.appendChild(creditsEl);
+        tile.appendChild(verdictEl);
         tile.appendChild(roleEl);
         return tile;
     }
@@ -128,6 +152,67 @@
         }
     }
 
+    function paintCredits() {
+        for (var i = 0; i < allTiles.length; i++) {
+            var tile = allTiles[i];
+            var el = tile.querySelector('.arena-credits');
+            if (!el) { continue; }
+            var value = lastCredits[tile.getAttribute('data-user')];
+            // A participant the server has not reported yet simply shows 0.
+            el.textContent = (typeof value === 'number') ? value : 0;
+        }
+    }
+
+    function renderCredits(data) {
+        lastCredits = (data && data.credits) ? data.credits : {};
+        paintCredits();
+    }
+
+    function paintVerdicts() {
+        for (var i = 0; i < allTiles.length; i++) {
+            var tile = allTiles[i];
+            var name = tile.getAttribute('data-user');
+            var verdict = lastVerdicts[name];
+            // The rectangle border follows the judgment: green / red.
+            tile.classList.toggle('arena-verdict-ok', verdict === 'ok');
+            tile.classList.toggle('arena-verdict-peek', verdict === 'peek');
+            var el = tile.querySelector('.arena-verdict');
+            if (el) {
+                el.textContent = verdict === 'ok' ? 'ok gut'
+                                 : (verdict === 'peek' ? 'Nachgeschaut!!!11elf' : '');
+            }
+        }
+    }
+
+    function renderVerdicts(data) {
+        lastVerdicts = (data && data.verdicts) ? data.verdicts : {};
+        paintVerdicts();
+    }
+
+    function renderTurn(data) {
+        lastTurn = (data && data.turn) ? data.turn : null;
+        if (turnHeadlineEl) {
+            turnHeadlineEl.textContent = lastTurn ? (lastTurn + ' ist dran') : '';
+        }
+        // The participant whose turn it is answers; everybody else (the other
+        // participants and the session master) judges.
+        var myTurn = lastTurn === cfg.username;
+        if (playerPanelEl) { playerPanelEl.style.display = myTurn ? '' : 'none'; }
+        if (judgePanelEl) { judgePanelEl.style.display = lastTurn ? '' : 'none'; }
+        if (answerInput) { answerInput.value = ''; }
+        paintArena();
+    }
+
+    function renderAnswer(data) {
+        // Session master only: the answer of the participant whose turn it is.
+        if (!answerLogEl) { return; }
+        var line = document.createElement('div');
+        line.className = 'answer-line';
+        line.textContent = ((data && data.username) ? data.username : '?') + ': ' +
+                           ((data && data.answer) ? data.answer : '');
+        answerLogEl.appendChild(line);
+    }
+
     function paintArena() {
         for (var i = 0; i < allTiles.length; i++) {
             var tile = allTiles[i];
@@ -135,12 +220,17 @@
             tile.classList.toggle('arena-master', name === MASTER_NAME);
             tile.classList.toggle('arena-you', name === cfg.username);
             tile.classList.toggle('arena-ready', lastReady.indexOf(name) !== -1);
+            // The rectangle of the participant whose turn it is is yellow.
+            tile.classList.toggle('arena-turn', name === lastTurn);
             var role = tile.querySelector('.arena-role');
             if (role) {
                 role.textContent = name === MASTER_NAME ? 'Sessionmaster'
                                      : (name === cfg.username ? 'You' : '');
             }
         }
+        // The tiles were (re)built, so the score board has to be repainted.
+        paintCredits();
+        paintVerdicts();
     }
 
     function renderArena(users) {
@@ -238,17 +328,6 @@
         questionEl.textContent = data && data.question ? data.question : 'Waiting for the session master...';
     }
 
-    function renderVotes(data) {
-        if (!tallyEl) { return; }
-        var tally = data && data.tally ? data.tally : {};
-        var keys = Object.keys(tally);
-        if (keys.length === 0) {
-            tallyEl.textContent = 'No votes yet';
-        } else {
-            tallyEl.textContent = keys.map(function (k) { return k + ': ' + tally[k]; }).join(', ');
-        }
-    }
-
     function currentBackgroundPayload() {
         if (modeEl && presetEl && modeEl.value === 'class') {
             return { background_type: 'class', value: presetEl.value };
@@ -286,12 +365,26 @@
         socket.emit('question', { question: text });
     }
 
-    function sendVote(option) {
+    function sendAnswer() {
         if (!socket.connected) {
-            console.warn('Not connected, vote not sent');
+            console.warn('Not connected, answer not sent');
             return;
         }
-        socket.emit('vote', { option: option });
+        var text = answerInput ? String(answerInput.value || '').trim() : '';
+        if (!text) {
+            console.warn('No answer entered, nothing emitted');
+            return;
+        }
+        socket.emit('submit_answer', { answer: text });
+        if (answerInput) { answerInput.value = ''; }
+    }
+
+    function sendVerdict(verdict) {
+        if (!socket.connected) {
+            console.warn('Not connected, verdict not sent');
+            return;
+        }
+        socket.emit('set_verdict', { verdict: verdict });
     }
 
     var socket = io({
@@ -316,8 +409,11 @@
     socket.on('update_users', renderUsers);
     socket.on('update_background', applyBackground);
     socket.on('update_question', renderQuestion);
-    socket.on('update_votes', renderVotes);
     socket.on('update_ready', renderReady);
+    socket.on('update_credits', renderCredits);
+    socket.on('update_turn', renderTurn);
+    socket.on('update_verdicts', renderVerdicts);
+    socket.on('receive_answer', renderAnswer);
     socket.on('rate_limited', function (data) {
         console.warn(data && data.message ? data.message : 'Rate limited');
     });
@@ -339,13 +435,20 @@
         readyBtn.addEventListener('click', toggleReady);
     }
 
-    // Vote buttons are wired on every page that has them (users + admin).
-    for (var i = 0; i < voteBtns.length; i++) {
-        var btn = voteBtns[i];
-        var option = btn.getAttribute('data-option');
-        if (option) {
-            btn.addEventListener('click', function () { sendVote(option); });
-        }
+    // The player whose turn it is confirms the answer; everybody else judges.
+    if (answerBtn) {
+        answerBtn.addEventListener('click', sendAnswer);
+    }
+    if (answerInput) {
+        answerInput.addEventListener('keydown', function (event) {
+            if (event.key === 'Enter') { sendAnswer(); }
+        });
+    }
+    if (verdictOkBtn) {
+        verdictOkBtn.addEventListener('click', function () { sendVerdict('ok'); });
+    }
+    if (verdictPeekBtn) {
+        verdictPeekBtn.addEventListener('click', function () { sendVerdict('peek'); });
     }
 
     // Session master only: wire the control panel to the socket.
@@ -360,6 +463,11 @@
         }
         if (questionBtn) {
             questionBtn.addEventListener('click', sendQuestion);
+        }
+        if (nextTurnBtn) {
+            nextTurnBtn.addEventListener('click', function () {
+                socket.emit('next_turn', {});
+            });
         }
     }
 })();

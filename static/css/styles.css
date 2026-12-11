@@ -440,6 +440,18 @@ body {
     color: var(--secondary-color);
 }
 
+/* Game credits, directly below the name of the participant. */
+.arena-credits {
+    font-size: 1.2em;
+    font-weight: 700;
+    line-height: 1.1;
+    color: var(--text-dark);
+}
+
+.arena-tile.arena-master .arena-credits { color: var(--warning-color); }
+
+.arena-tile.arena-ready .arena-credits { color: white; }
+
 /* The session master always holds the middle and is always highlighted. */
 .arena-tile.arena-master {
     background: var(--primary-color);
@@ -488,6 +500,100 @@ body {
         min-height: 62px;
         padding: 6px;
     }
+}
+
+/* =====================================================
+    Round-based game: turn highlight, judgments, answer bar
+    ===================================================== */
+.turn-headline {
+    color: white;
+    font-size: 1.8em;
+    margin: 10px 0 4px;
+    text-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
+    min-height: 1.2em;
+}
+
+/* The master panel is light, so the headline needs a dark variant. */
+.turn-headline-on-light {
+    color: var(--text-dark);
+    text-shadow: none;
+}
+
+/* The rectangle of the participant whose turn it is. */
+.arena-tile.arena-turn {
+    border-color: var(--warning-color);
+    box-shadow: 0 0 0 3px rgba(243, 156, 18, 0.55), var(--box-shadow);
+}
+
+/* Judgment of a judging participant, below the credits. */
+.arena-verdict {
+    font-size: 0.72em;
+    font-weight: 700;
+    line-height: 1.15;
+    min-height: 1em;
+    word-break: break-word;
+}
+
+.arena-tile.arena-verdict-ok { border-color: var(--success-color); }
+.arena-tile.arena-verdict-peek { border-color: #e74c3c; }
+
+.arena-tile.arena-verdict-ok .arena-verdict { color: var(--success-color); }
+.arena-tile.arena-verdict-peek .arena-verdict { color: #e74c3c; }
+
+.player-panel,
+.judge-panel {
+    margin: 12px auto;
+    max-width: 640px;
+}
+
+.answer-row {
+    display: flex;
+    gap: 8px;
+    justify-content: center;
+    align-items: center;
+    margin-top: 8px;
+}
+
+.answer-input {
+    flex: 1;
+    max-width: 420px;
+    padding: 10px 12px;
+    border: none;
+    border-radius: var(--border-radius);
+    font-size: 1em;
+}
+
+.judge-hint {
+    color: var(--text-light);
+    margin: 4px 0;
+}
+
+.verdict-buttons {
+    display: flex;
+    gap: 12px;
+    justify-content: center;
+    margin-top: 8px;
+}
+
+.verdict-ok-btn {
+    background: var(--success-color);
+    color: white;
+}
+
+.verdict-peek-btn {
+    background: #e74c3c;
+    color: white;
+}
+
+.answer-log {
+    margin-top: 8px;
+    text-align: left;
+    font-size: 0.9em;
+    color: var(--text-light);
+}
+
+.answer-line {
+    padding: 2px 0;
 }
 
 /* =====================================================

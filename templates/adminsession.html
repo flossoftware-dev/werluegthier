@@ -16,6 +16,8 @@
             Session hat begonnen
         </div>
 
+        <div class="turn-headline turn-headline-on-light" id="turn-headline"></div>
+
         <h2>Connected clients (<span id="user-count">0</span>)</h2>
 
         <div class="user-arena" id="user-arena">
@@ -66,12 +68,14 @@
                 <label for="question-input">Question</label>
                 <input type="text" id="question-input" maxlength="200">
             </div>
-            <div class="vote-tally" id="vote-tally">No votes yet</div>
+            <p class="judge-hint">Die Frage sieht nur der Teilnehmer, der dran ist.</p>
+            <div class="answer-log" id="answer-log"></div>
         </div>
 
         <div class="session-control-buttons">
             <button class="btn btn-primary" id="apply-background-btn" type="button">Apply background for everyone</button>
             <button class="btn btn-primary" id="broadcast-question-btn" type="button">Broadcast question</button>
+            <button class="btn btn-primary" id="next-turn-btn" type="button">Nächster Spieler</button>
         </div>
     </div>
 </body>

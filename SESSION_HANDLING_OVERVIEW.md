@@ -28,6 +28,10 @@ Run the functional checks with:
 | `connected_users` | `username -> user_id` |
 | `sid_to_username` | `sid -> (user_id, username)` - the socket identity map |
 | `ready_users` | set of usernames that are ready (key present == ready) |
+| `credits` | `username -> game credits`; every session starts at 0 |
+| `turn_order` / `turn_index` | play order (admin excluded) and the index of the participant whose turn it is |
+| `verdicts` | `username -> 'ok' or 'peek'`, judgments of the non-turn participants |
+| `answers` | `username -> answer text` of the participant whose turn it is |
 | `current_background` | `{'background': 'color' or 'class', 'value': ...}` |
 | `current_question` | the question currently on the stage |
 | `vote_counts` | `option -> votes` for the current question |
@@ -36,11 +40,36 @@ Run the functional checks with:
 ## Events
 
 Server to client: `update_users`, `update_background`, `update_question`,
-`update_votes`, `update_ready`, `redirect_event`, plus the master-only
-`session_not_ready` and `rate_limited`.
+`update_votes`, `update_ready`, `update_credits`, `update_turn`,
+`update_verdicts`, `redirect_event`, plus the master-only
+`session_not_ready`, `receive_answer` and `rate_limited`.
 
 Client to server: `current_background` (ask for the stage), `change_background`,
-`question`, `vote`, `set_ready`, `start_sessions`.
+`question`, `vote`, `set_ready`, `start_sessions`, `submit_answer`,
+`set_verdict`, `next_turn`.
+
+## Round-based game
+
+On `start_sessions` the turn order is set (non-admin participants, join order),
+`turn_index` starts at 0, credits reset to 0 and the old A/B/C/D voting is
+replaced by the round mechanics:
+
+* The rectangle of the participant whose turn it is is highlighted yellow
+  (`.arena-turn`) and every session sees the headline `<username> ist dran`.
+* `question` reaches **only** the participant whose turn it is (`to=sid_of(...)`).
+  A newcomer mid-round receives the question only if they are up.
+* The player up sees a text input (`#answer-input`) and sends the answer with
+  `submit_answer`; it is routed to the session master only (`receive_answer`),
+  max `ANSWER_MAX_LEN` (500) characters.
+* Everybody else sees two judgment buttons (`#verdict-ok-btn`,
+  `#verdict-peek-btn`); `set_verdict` accepts only `'ok'` and `'peek'` and the
+  player whose turn it is may not judge themself. Verdicts are broadcast with
+  `update_verdicts` and shown below each participant's credits, colouring the
+  tile border green (`arena-verdict-ok`) or red (`arena-verdict-peek`).
+* `next_turn` is session master only; it moves the turn on and clears
+  `verdicts` and `answers` of the finished round.
+
+Covered by `test_round_based_game_flow`.
 
 ## Ready / unready
 

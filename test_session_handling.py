@@ -9,6 +9,7 @@ per-client queue and can be inspected with ``get_received()``.
 from app import app, socketio
 import app as app_module
 import re
+import time
 
 DEFAULT_STAGE = {'background': 'color', 'value': '#667eea'}
 
@@ -31,13 +32,31 @@ def client(name):
 
 
 def reset_clients():
-    """Drop every cached test client so a check starts from a clean room."""
+    """Drop every cached test client so a check starts from a clean room.
+
+    The disconnect handler runs in a background thread, so the server state is
+    only cleared after the disconnects have settled - otherwise a late handler
+    could remove the entry of the next check.
+    """
     for test_client in _clients.values():
         # flask_socketio raises 'not connected' when disconnect() is called
         # on a client that is already gone, so only stop the live ones.
         if test_client.is_connected():
             test_client.disconnect()
     _clients.clear()
+    deadline = time.time() + 2.0
+    while time.time() < deadline and app_module.sid_to_username:
+        time.sleep(0.02)
+    # The server keeps its own state across checks; a stale entry would change
+    # the round order of the next check, so everything is cleared here.
+    app_module.connected_users.clear()
+    app_module.sid_to_username.clear()
+    app_module.ready_users.clear()
+    app_module.credits.clear()
+    app_module.turn_order.clear()
+    app_module.turn_index = 0
+    app_module.verdicts.clear()
+    app_module.answers.clear()
 
 
 def drain(test_client, name=None):
@@ -343,11 +362,17 @@ def test_started_session_page_shows_the_notice():
     page = http.get('/sessionstarted/player1')
     assert page.status_code == 200
     assert 'Session hat begonnen' in page.text
-    # The page keeps the stage content: arena, question and voting.
+    # The page keeps the stage content: arena, question and the game controls.
     assert 'user-arena' in page.text
     assert 'arena-center' in page.text
     assert 'question-display' in page.text
-    assert 'vote-btn' in page.text
+    # The round-based game: turn headline, answer bar and judgment buttons.
+    assert 'turn-headline' in page.text
+    assert 'answer-input' in page.text
+    assert 'verdict-ok-btn' in page.text
+    assert 'verdict-peek-btn' in page.text
+    # The old A/B/C/D voting is replaced by the game mechanics.
+    assert 'vote-btn' not in page.text
 
     # It is wired to the socket layer like the other stage pages.
     assert "socket.on('update_users'" in page.text
@@ -429,6 +454,105 @@ def test_one_browser_can_run_several_tabs():
     assert len(set(ids.values())) == 3, ids
 
 
+def test_credits_start_at_zero_for_every_session():
+    """Every session starts with a clean score board of 0 for all users."""
+    reset_clients()
+    admin = client('admin')
+    player1 = client('player1')
+    player2 = client('player2')
+    late = client('latecomer')
+    for test_client in (admin, player1, player2, late):
+        drain(test_client)
+
+    # The newcomer is on the board right away, with 0 credits.
+    newcomer = client('late_joiner')
+    on_board = events_of(drain(newcomer), 'update_credits')
+    assert on_board, 'no update_credits for the late joiner'
+    assert on_board[-1]['credits'].get('late_joiner') == 0, on_board[-1]
+
+    player1.emit('set_ready', {'ready': True})
+    player2.emit('set_ready', {'ready': True})
+    late.emit('set_ready', {'ready': True})
+    admin.emit('start_sessions')
+
+    # Everybody connected at start time is told the fresh score board.
+    for test_client in (admin, player1, player2, late):
+        got = events_of(drain(test_client), 'update_credits')
+        assert got, 'no update_credits for %s' % test_client
+        board = got[-1]['credits']
+        assert board, board
+        nonzero = {k: v for k, v in board.items() if v != 0}
+        assert not nonzero, ('credits are not all zero: %r' % nonzero)
+
+    # The server keeps the board for the whole session.
+    assert app_module.credits, 'credits were never initialised'
+    assert all(value == 0 for value in app_module.credits.values()), app_module.credits
+    assert 'latecomer' in app_module.credits, app_module.credits
+
+
+def test_round_based_game_flow():
+    """Round-based core game: turn, question, answer and judgment."""
+    reset_clients()
+    admin = client('admin')
+    player1 = client('player1')
+    player2 = client('player2')
+    for test_client in (admin, player1, player2):
+        drain(test_client)
+
+    player1.emit('set_ready', {'ready': True})
+    player2.emit('set_ready', {'ready': True})
+    admin.emit('start_sessions')
+    # The turn event is taken from the packets of the start, not drained away.
+    start_packets = {}
+    for test_client in (admin, player1, player2):
+        start_packets[test_client] = drain(test_client)
+
+    # The first non-admin participant is up, everybody is told about it.
+    turns = events_of(start_packets[admin], 'update_turn')
+    assert turns and turns[-1]['turn'] == 'player1', turns
+    assert app_module.current_turn() == 'player1', app_module.turn_order
+
+    # The question reaches only the participant whose turn it is.
+    admin.emit('question', {'question': 'Hauptstadt von Deutschland?'})
+    assert events_of(drain(player1), 'update_question'), \
+        'the player up got no question'
+    assert not events_of(drain(player2), 'update_question'), \
+        'a player who is not up must not get the question'
+
+    # The answer of the player up goes to the session master only.
+    player1.emit('submit_answer', {'answer': 'Berlin'})
+    got = events_of(drain(admin), 'receive_answer')
+    assert got and got[-1]['answer'] == 'Berlin', got
+    assert not events_of(drain(player2), 'receive_answer')
+
+    # The other participant judges; everybody sees the judgment.
+    player2.emit('set_verdict', {'verdict': 'ok'})
+    for test_client in (admin, player1, player2):
+        got = events_of(drain(test_client), 'update_verdicts')
+        assert got and got[-1]['verdicts'] == {'player2': 'ok'}, got
+
+    # The player whose turn it is does not judge themself.
+    player1.emit('set_verdict', {'verdict': 'peek'})
+    assert not events_of(drain(player1), 'update_verdicts')
+
+    # The master passes the turn; the judgments of the round are cleared.
+    admin.emit('next_turn', {})
+    turns = events_of(drain(admin), 'update_turn')
+    assert turns and turns[-1]['turn'] == 'player2', turns
+    got = events_of(drain(player2), 'update_verdicts')
+    assert got and got[-1]['verdicts'] == {}, got
+
+    # A participant who is not up may not answer.
+    player1.emit('submit_answer', {'answer': 'Falsch'})
+    assert not events_of(drain(admin), 'receive_answer')
+
+    # The game styles ship with the pages.
+    css = app.test_client().get('/static/css/styles.css').text
+    for needle in ('.arena-turn', '.arena-verdict-ok', '.arena-verdict-peek',
+                   '.answer-input', '.verdict-ok-btn', '.verdict-peek-btn'):
+        assert needle in css, needle
+
+
 if __name__ == '__main__':
     tests = [test_login_routes,
              test_user_list_is_broadcast_to_everyone,
@@ -447,7 +571,9 @@ if __name__ == '__main__':
              test_started_session_page_shows_the_notice,
              test_started_session_page_is_guarded_per_identity,
              test_participant_survives_a_page_redirect,
-             test_one_browser_can_run_several_tabs]
+             test_one_browser_can_run_several_tabs,
+             test_credits_start_at_zero_for_every_session,
+             test_round_based_game_flow]
     failed = 0
     for test in tests:
         try:
