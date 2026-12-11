@@ -44,6 +44,7 @@ sid_to_username = {}  # sid: (user_id, username)
 change_times = {}     # sid: recent change_background timestamps (rate limit)
 vote_counts = {}      # option: number of votes cast for the current question
 current_question = '' # the question currently on the stage
+ready_users = {}     # set of usernames that are ready (key present == ready)
 
 # ---------------------------------------------------------------------------
 # Shared session state
@@ -184,6 +185,7 @@ def display_userpanel(username):
     return render_template('loggedin.html',
                            username=username,
                            users=list(connected_users.keys()),
+                           ready=ready_users.get(username, False),
                            background=current_background)
 
 
@@ -239,11 +241,22 @@ def add_header(r):
 # ---------------------------------------------------------------------------
 @socketio.on('start_sessions')
 def start_sessions_windows():
-    """Start a session: send every connected client to its own session view."""
+    """Start a session: only when every non-admin participant is ready."""
     if not is_admin(request.sid):
         logger.warning('start_sessions rejected: %s is not the session master'
                        % (sid_to_username.get(request.sid)))
         return  # only the master may move all clients into the session
+    # The session master does not have to be ready - only the players do.
+    not_ready = [username for sid, (user_id, username)
+                 in list(sid_to_username.items())
+                 if username != 'admin' and not ready_users.get(username)]
+    if not_ready:
+        emit('session_not_ready',
+             {'message': 'Not ready yet: %s' % ', '.join(not_ready)},
+             to=request.sid)
+        logger.warning('session start rejected: %s are not ready'
+                       % ', '.join(not_ready))
+        return
     for sid, (user_id, username) in list(sid_to_username.items()):
         if username == 'admin':
             url = url_for('display_adminsession')
@@ -251,6 +264,25 @@ def start_sessions_windows():
             url = url_for('display_usersession', username=username)
         emit('redirect_event', url, to=sid)
     logger.info('session started for %d clients' % len(sid_to_username))
+
+
+@socketio.on('set_ready')
+def handle_set_ready(event):
+    """Toggle a participant's own readiness and broadcast the ready list."""
+    info = sid_to_username.get(request.sid)
+    if not info:
+        return  # a client without an identity may not change the ready list
+    username = info[1]
+    ready = event.get('ready', False) if isinstance(event, dict) else False
+    if ready:
+        ready_users[username] = True
+    else:
+        # The entry has to be removed, not set to False: the broadcast sends
+        # list(ready_users), i.e. the keys, so a kept key would keep the
+        # participant in the ready list (name stays green, button stuck).
+        ready_users.pop(username, None)
+    emit('update_ready', {'ready': list(ready_users)}, broadcast=True)
+    logger.info('%s is %sready' % (username, 'ready' if username in ready_users else 'not'))
 
 
 @socketio.on('change_background')
@@ -299,6 +331,8 @@ def handle_connect(auth=None):
         # Bring the newcomer up to the question that is currently on the stage.
         if current_question:
             emit('update_question', {'question': current_question})
+        # Bring the newcomer up to the readiness the others already see.
+        emit('update_ready', {'ready': list(ready_users)}, broadcast=True)
 
 
 @socketio.on('current_background')
@@ -340,10 +374,14 @@ def handle_vote(event):
 
 @socketio.on('disconnect')
 def handle_disconnect():
+    """Remove a departed participant and clear their readiness."""
     user_info = sid_to_username.pop(request.sid, None)
-    if user_info and user_info in connected_users:
-        connected_users.remove(user_info)
-        socketio.emit('update_users', [u[1] for u in connected_users])
+    if user_info:
+        user_id, username = user_info
+        connected_users.pop(username, None)
+        ready_users.pop(username, None)  # a departed participant is no longer ready
+        socketio.emit('update_users', list(connected_users.keys()))
+        socketio.emit('update_ready', {'ready': list(ready_users)})
 
 if __name__ == '__main__':
     # Serves http://localhost:5000 in threading mode with WebSocket support.

@@ -17,6 +17,15 @@
         </div>
     </div>
 
+    <div class="ready-button-row">
+        <button class="btn btn-accent" id="make-ready-btn" type="button">
+            {{ 'Unready myself' if ready else 'Make myself ready' }}
+        </button>
+    </div>
+    <div class="ready-status" id="ready-status">
+        {{ 'Ready' if ready else 'Not ready yet' }}
+    </div>
+
     <h2>List of connected users (<span id="user-count">0</span>):</h2>
     <ul class="connected-users" id="user-list">
         {% for user in users %}
@@ -28,6 +37,7 @@
     window.werluegthier = {
         username: "{{ username }}",
         user_id: "{{ session['user_id'] }}",
+        ready: {% if ready %}true{% else %}false{% endif %},
         controls: false
     };
 </script>

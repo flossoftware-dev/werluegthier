@@ -18,6 +18,8 @@
             {% endfor %}
         </ul>
 
+        <div class="ready-count-row">Ready participants: <span id="ready-count">0</span></div>
+
         <div class="background-selector">
             <h2>Stage background</h2>
 
@@ -76,6 +78,5 @@
         controls: true
     };
 </script>
-<script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
 <script>{% include 'socket_client.js' %}</script>
 </html>

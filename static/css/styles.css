@@ -345,3 +345,32 @@ body {
     margin-top: 10px;
 }
 
+/* =====================================================
+   Readiness: ready button + green name in the user list
+   ===================================================== */
+.ready-button-row {
+    display: flex;
+    justify-content: center;
+    margin: 10px 0;
+}
+
+.ready-status {
+    text-align: center;
+    padding: 8px 12px;
+    background: var(--bg-light);
+    color: var(--text-dark);
+    border-radius: 4px;
+    font-size: 0.9em;
+}
+
+.ready-count-row {
+    text-align: center;
+    color: var(--text-light);
+    font-size: 0.9em;
+    margin-top: 10px;
+}
+
+.connected-users li.user-ready {
+    color: var(--success-color);
+}
+

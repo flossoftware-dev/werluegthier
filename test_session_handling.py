@@ -15,16 +15,39 @@ _clients = {}
 
 
 def client(name):
-    """Return (and remember) one Socket.IO test client per participant."""
-    if name not in _clients:
-        _clients[name] = socketio.test_client(
+    """Return a live Socket.IO test client for one participant.
+
+    A client that an earlier check disconnected is replaced by a fresh one,
+    because emitting on a disconnected test client raises
+    ``RuntimeError('not connected')``.
+    """
+    existing = _clients.get(name)
+    if existing is None or not existing.is_connected():
+        existing = socketio.test_client(
             app, auth={'username': name, 'user_id': 'uid-' + name})
-    return _clients[name]
+        _clients[name] = existing
+    return existing
 
 
-def drain(test_client):
-    """All packets this client received since the last call (drains the queue)."""
-    return test_client.get_received()
+def reset_clients():
+    """Drop every cached test client so a check starts from a clean room."""
+    for test_client in _clients.values():
+        # flask_socketio raises 'not connected' when disconnect() is called
+        # on a client that is already gone, so only stop the live ones.
+        if test_client.is_connected():
+            test_client.disconnect()
+    _clients.clear()
+
+
+def drain(test_client, name=None):
+    """All packets this client received since the last call (drains the queue).
+
+    Pass ``name`` to keep only the packets of that event.
+    """
+    packets = test_client.get_received()
+    if name is not None:
+        packets = [pkt for pkt in packets if pkt['name'] == name]
+    return packets
 
 
 def events_of(packets, name):
@@ -38,8 +61,16 @@ def user_lists(test_client):
 
 
 def latest_user_list(test_client):
-    lists = user_lists(test_client)
+    """The newest update_users list, without draining the queue again."""
+    packets = test_client.get_received()
+    lists = events_of(packets, 'update_users')
     return lists[-1] if lists else None
+
+
+def latest_ready(test_client):
+    """The newest readiness list this client received (drains the queue)."""
+    packets = drain(test_client, 'update_ready')
+    return packets[-1]['args'][0]['ready'] if packets else []
 
 
 def logged_in_http(username):
@@ -74,6 +105,7 @@ def test_login_routes():
 
 
 def test_user_list_is_broadcast_to_everyone():
+    reset_clients()
     admin = client('admin')
     player1 = client('player1')
 
@@ -99,6 +131,7 @@ def test_user_list_is_broadcast_to_everyone():
 
 
 def test_background_change_reaches_all_sessions():
+    reset_clients()
     admin = client('admin')
     player1 = client('player1')
     spectator = client('spectator')
@@ -159,9 +192,12 @@ def test_payloads_are_sanitized_before_they_reach_a_client():
 
 
 def test_start_session_sends_every_client_to_its_own_view():
+    reset_clients()
     admin = client('admin')
     player1 = client('player1')
 
+    # Every non-admin participant must be ready before the session can start.
+    player1.emit('set_ready', {'ready': True})
     admin.emit('start_sessions')
     assert events_of(drain(admin), 'redirect_event')[-1] == '/adminsession'
     assert events_of(drain(player1), 'redirect_event')[-1] == '/usersession/player1'
@@ -185,10 +221,93 @@ def test_pages_are_wired_to_the_socket_layer():
 
 
 def test_disconnect_removes_the_client_for_everyone_else():
+    reset_clients()
     spectator = client('spectator')
     spectator.disconnect()
     assert 'spectator' not in latest_user_list(client('player1'))
     assert client('player1').is_connected()
+
+
+def test_ready_button_is_present_on_loggedin():
+    http = logged_in_http('player1')
+    page = http.get('/loggedin/player1')
+    assert 'make-ready-btn' in page.text
+    assert 'ready-status' in page.text
+    assert 'Make myself ready' in page.text
+
+
+def test_set_ready_broadcast_reaches_all_clients():
+    reset_clients()
+    admin = client('admin')
+    player1 = client('player1')
+    player2 = client('player2')
+    drain(admin)
+    drain(player1)
+    drain(player2)
+
+    player1.emit('set_ready', {'ready': True})
+    for test_client, expected in [(admin, ['player1']),
+                                  (player1, ['player1']),
+                                  (player2, ['player1'])]:
+        got = events_of(drain(test_client), 'update_ready')
+        assert got, 'no update_ready event'
+        assert 'player1' in got[-1]['ready'], got[-1]
+
+
+def test_start_session_is_gated_on_readiness():
+    reset_clients()
+    admin = client('admin')
+    player1 = client('player1')
+    player2 = client('player2')
+    drain(admin)
+    drain(player1)
+    drain(player2)
+
+    # Not every participant is ready -> the session cannot start.
+    admin.emit('start_sessions')
+    got = events_of(drain(admin), 'session_not_ready')
+    assert got, 'no session_not_ready event'
+    assert 'player2' in got[-1]['message'], got[-1]
+    assert not events_of(drain(player1), 'redirect_event')
+
+    # Every non-admin participant is now ready -> the session starts.
+    player1.emit('set_ready', {'ready': True})
+    player2.emit('set_ready', {'ready': True})
+    admin.emit('start_sessions')
+    assert events_of(drain(admin), 'redirect_event')[-1] == '/adminsession'
+    assert events_of(drain(player1), 'redirect_event')[-1] == '/usersession/player1'
+    assert events_of(drain(player2), 'redirect_event')[-1] == '/usersession/player2'
+
+
+def test_disconnect_clears_readiness():
+    reset_clients()
+    player1 = client('player1')
+    admin = client('admin')
+
+    player1.emit('set_ready', {'ready': True})
+    assert 'player1' in latest_ready(admin), latest_ready(admin)
+
+    player1.disconnect()
+    ready = latest_ready(admin)
+    assert 'player1' not in ready, ready
+
+
+def test_unready_removes_the_participant_from_the_ready_list():
+    reset_clients()
+    player1 = client('player1')
+    admin = client('admin')
+
+    player1.emit('set_ready', {'ready': True})
+    assert latest_ready(admin) == ['player1'], latest_ready(admin)
+
+    # Unreadying has to remove the name for real, otherwise it stays green
+    # in the user list and the button can never be toggled back.
+    player1.emit('set_ready', {'ready': False})
+    assert 'player1' not in latest_ready(admin), latest_ready(admin)
+
+    # ...and the participant can become ready again afterwards.
+    player1.emit('set_ready', {'ready': True})
+    assert 'player1' in latest_ready(admin), latest_ready(admin)
 
 
 if __name__ == '__main__':
@@ -199,7 +318,12 @@ if __name__ == '__main__':
              test_payloads_are_sanitized_before_they_reach_a_client,
              test_start_session_sends_every_client_to_its_own_view,
              test_pages_are_wired_to_the_socket_layer,
-             test_disconnect_removes_the_client_for_everyone_else]
+             test_disconnect_removes_the_client_for_everyone_else,
+             test_ready_button_is_present_on_loggedin,
+             test_set_ready_broadcast_reaches_all_clients,
+             test_start_session_is_gated_on_readiness,
+             test_disconnect_clears_readiness,
+             test_unready_removes_the_participant_from_the_ready_list]
     failed = 0
     for test in tests:
         try:

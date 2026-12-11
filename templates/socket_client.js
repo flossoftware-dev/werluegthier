@@ -20,6 +20,11 @@
     var questionBtn = document.getElementById('broadcast-question-btn');
     var tallyEl = document.getElementById('vote-tally');
     var voteBtns = document.querySelectorAll('.vote-btn');
+    var readyBtn = document.getElementById('make-ready-btn');
+    var readyStatusEl = document.getElementById('ready-status');
+    var readyCountEl = document.getElementById('ready-count');
+    var readyState = cfg.ready || false;
+    var lastReady = [];  // the readiness the server told us about last
 
     var appliedBodyClass = null;
     var appliedBoxClass = null;
@@ -65,6 +70,16 @@
         statusEl.classList.toggle('disconnected', !online);
     }
 
+    function markReadyEntries() {
+        // Paint the ready participants green in the user list.
+        var ul = document.getElementById('user-list');
+        if (!ul) { return; }
+        for (var i = 0; i < ul.children.length; i++) {
+            var li = ul.children[i];
+            li.classList.toggle('user-ready', lastReady.indexOf(li.textContent.trim()) !== -1);
+        }
+    }
+
     function renderUsers(users) {
         var ul = document.getElementById('user-list');
         if (!ul) { return; }
@@ -75,6 +90,30 @@
             ul.appendChild(li);
         }
         if (countEl) { countEl.textContent = users.length; }
+        // The list was just rebuilt, so the readiness has to be repainted.
+        markReadyEntries();
+    }
+
+    function renderReady(data) {
+        lastReady = data && data.ready ? data.ready : [];
+        markReadyEntries();
+        if (readyCountEl) { readyCountEl.textContent = lastReady.length; }
+        readyState = lastReady.indexOf(cfg.username) !== -1;
+        if (readyStatusEl) {
+            readyStatusEl.textContent = readyState ? 'Ready' : 'Not ready yet';
+        }
+        if (readyBtn) {
+            readyBtn.textContent = readyState ? 'Unready myself' : 'Make myself ready';
+        }
+    }
+
+    function toggleReady() {
+        if (!socket.connected) {
+            console.warn('Not connected, readiness not changed');
+            return;
+        }
+        readyState = !readyState;
+        socket.emit('set_ready', { ready: readyState });
     }
 
     function applyBackground(data) {
@@ -169,8 +208,12 @@
     socket.on('update_background', applyBackground);
     socket.on('update_question', renderQuestion);
     socket.on('update_votes', renderVotes);
+    socket.on('update_ready', renderReady);
     socket.on('rate_limited', function (data) {
         console.warn(data && data.message ? data.message : 'Rate limited');
+    });
+    socket.on('session_not_ready', function (data) {
+        console.warn(data && data.message ? data.message : 'Session not ready yet');
     });
 
     socket.on('redirect_event', function (url) {
@@ -181,6 +224,11 @@
         }
         window.location.href = url;
     });
+
+    // The ready button works on every user page (not only the master).
+    if (readyBtn) {
+        readyBtn.addEventListener('click', toggleReady);
+    }
 
     // Vote buttons are wired on every page that has them (users + admin).
     for (var i = 0; i < voteBtns.length; i++) {

@@ -3,3 +3,10 @@ __pycache__/
 *.bak
 *.log
 
+# Vendored / generated - never commit these
+node_modules/
+*.msi
+
+# Secrets: app.py reads SESSION_SECRET_KEY from .env
+.env
+
