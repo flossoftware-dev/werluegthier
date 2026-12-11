@@ -54,7 +54,14 @@ participant green with a stuck button - that was a real bug, now covered by
   two master pages (`#ready-count`).
 * `start_sessions` is gated: it only moves clients when every connected non-admin
   participant is ready, otherwise the master receives `session_not_ready`.
-* Readiness is cleared when a participant disconnects.
+* Readiness is cleared when a participant's **last** socket disconnects.
+* `connected_users` is keyed by username, but a username can have several live
+  sockets. Starting a session redirects every client to another page, so the new
+  socket is registered before the old one reports its disconnect. The disconnect
+  handler therefore only removes the participant when no other socket carries the
+  same username - otherwise the stale disconnect deletes the entry of the socket
+  that is still alive and every redirected client vanishes from the arena. This is
+  covered by `test_participant_survives_a_page_redirect`.
 * The client repaints the ready marks after rebuilding the user list, so a later
   `update_users` cannot wipe the green names.
 
@@ -63,6 +70,21 @@ participant green with a stuck button - that was a real bug, now covered by
 `change_background` accepts only whitelisted payloads (`HEX_COLOR_RE`, `RGB_COLOR_RE`,
 `CSS_CLASS_RE`); anything else falls back to `#2c3e50`, so no markup can be injected
 into a client page. The current stage is replayed to clients that connect or reload.
+
+## Identity and tabs
+
+A browser keeps **one** session cookie, so all of its tabs share it. Every login
+overwrites `session['username']`, which used to make `identity_matches()` pass for
+the most recent login only - starting a session therefore bounced every tab except
+the newest one back to the login page.
+
+The browser now remembers all of its identities in `session['identities']`, and each
+identity keeps its own `user_id`. Every tab keeps its own identity and reaches its own
+pages, while a browser that never logged in as that user is still sent to the login
+form. Covered by `test_one_browser_can_run_several_tabs`.
+
+Note that `identity_matches()` still accepts an anonymous browser (no session at all),
+which is pre-existing behaviour and worth tightening.
 
 ## Guards
 

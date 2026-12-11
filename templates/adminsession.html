@@ -11,12 +11,17 @@
     <div class="session-master-panel">
         <h1>Session Master - active session</h1>
 
-        <h2>Current list of connected clients (<span id="user-count">0</span>):</h2>
-        <ul class="connected-users" id="user-list">
-            {% for user in users %}
-                <li>{{ user }}</li>
-            {% endfor %}
-        </ul>
+        <div class="session-live-banner">
+            <span class="session-live-dot"></span>
+            Session hat begonnen
+        </div>
+
+        <h2>Connected clients (<span id="user-count">0</span>)</h2>
+
+        <div class="user-arena" id="user-arena">
+            <div class="arena-center" id="arena-center"></div>
+            <div class="arena-ring" id="arena-ring"></div>
+        </div>
 
         <div class="ready-count-row">Ready participants: <span id="ready-count">0</span></div>
 

@@ -124,17 +124,31 @@ def is_admin(sid):
 
 
 def ensure_identity(username):
-    """Give this browser a user_id so the template can hand it to Socket.IO."""
+    """Give this browser a user_id so the template can hand it to Socket.IO.
+
+    Every identity this browser has logged in with keeps its own user_id, so
+    several tabs of one browser can hold on to their own identity even though
+    they share a single session cookie.
+    """
+    identities = session.setdefault('identities', {})
+    if username not in identities:
+        identities[username] = str(uuid.uuid4())
     session['username'] = username
-    if 'user_id' not in session:
-        session['user_id'] = str(uuid.uuid4())
+    session['user_id'] = identities[username]
     session['last_active'] = time.time()
     connected_users[username] = session['user_id']
 
 
 def identity_matches(username):
-    """A page may only be rendered for the identity this browser logged in as."""
-    return session.get('username') in (None, username)
+    """A page may be rendered for an identity this browser logged in as.
+
+    Tabs of one browser share the same session cookie, so the check cannot rely
+    on ``session['username']`` alone: that key only remembers the identity of
+    the most recent login, and every other tab would be bounced to the login
+    page. The browser therefore remembers all of its identities.
+    """
+    known = session.get('identities') or {}
+    return username in known or session.get('username') in (None, username)
 
 
 @app.before_request
@@ -167,6 +181,9 @@ def do_login():
         session['username'] = username
         session['user_id'] = str(uuid.uuid4())  # Unique per browser session
         session['last_active'] = time.time()
+        # Remember this identity for the browser, so tabs that logged in with
+        # another username before stay reachable (they share one cookie).
+        session.setdefault('identities', {})[username] = session['user_id']
         connected_users[username] = session['user_id']
         logger.info('%s logged in' % username)
         if username == 'admin':
@@ -205,12 +222,26 @@ def display_adminpanel(username):
 @app.route('/adminsession')
 def display_adminsession():
     """Session master stage view, used after a session has been started."""
-    if session.get('username') != 'admin':
+    # identity_matches() instead of session['username']: another tab of the same
+    # browser may have logged in since, and the master still has to reach it.
+    if not identity_matches('admin'):
         return redirect(url_for('do_login'))
     ensure_identity('admin')
     return render_template('adminsession.html',
                            username='admin',
                            display_name='Sessionmaster',
+                           users=list(connected_users.keys()),
+                           background=current_background)
+
+
+@app.route('/sessionstarted/<username>')
+def display_session_started(username):
+    """Example page shown to a participant once the session has started."""
+    if not username or username == 'admin' or not identity_matches(username):
+        return redirect(url_for('do_login'))
+    ensure_identity(username)
+    return render_template('sessionstarted.html',
+                           username=username,
                            users=list(connected_users.keys()),
                            background=current_background)
 
@@ -261,7 +292,8 @@ def start_sessions_windows():
         if username == 'admin':
             url = url_for('display_adminsession')
         else:
-            url = url_for('display_usersession', username=username)
+            # Everyone else lands on the "session has started" page.
+            url = url_for('display_session_started', username=username)
         emit('redirect_event', url, to=sid)
     logger.info('session started for %d clients' % len(sid_to_username))
 
@@ -376,12 +408,21 @@ def handle_vote(event):
 def handle_disconnect():
     """Remove a departed participant and clear their readiness."""
     user_info = sid_to_username.pop(request.sid, None)
-    if user_info:
-        user_id, username = user_info
-        connected_users.pop(username, None)
-        ready_users.pop(username, None)  # a departed participant is no longer ready
+    if not user_info:
+        return
+    username = user_info[1]
+    # A username may still be connected through another socket. That happens
+    # during the page redirect that starts a session: the new page opens its
+    # socket before the old one is cleaned up, and removing the participant
+    # here would delete the entry of the socket that is still alive - which
+    # makes every redirected client disappear from the user list.
+    if any(name == username for _, name in sid_to_username.values()):
         socketio.emit('update_users', list(connected_users.keys()))
-        socketio.emit('update_ready', {'ready': list(ready_users)})
+        return
+    connected_users.pop(username, None)
+    ready_users.pop(username, None)  # a departed participant is no longer ready
+    socketio.emit('update_users', list(connected_users.keys()))
+    socketio.emit('update_ready', {'ready': list(ready_users)})
 
 if __name__ == '__main__':
     # Serves http://localhost:5000 in threading mode with WebSocket support.

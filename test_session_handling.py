@@ -8,6 +8,7 @@ per-client queue and can be inspected with ``get_received()``.
 """
 from app import app, socketio
 import app as app_module
+import re
 
 DEFAULT_STAGE = {'background': 'color', 'value': '#667eea'}
 
@@ -200,11 +201,13 @@ def test_start_session_sends_every_client_to_its_own_view():
     player1.emit('set_ready', {'ready': True})
     admin.emit('start_sessions')
     assert events_of(drain(admin), 'redirect_event')[-1] == '/adminsession'
-    assert events_of(drain(player1), 'redirect_event')[-1] == '/usersession/player1'
+    # The participants land on the "session has started" page.
+    assert events_of(drain(player1), 'redirect_event')[-1] == '/sessionstarted/player1'
 
     # The URLs the clients are sent to are guarded per identity.
-    assert logged_in_http('player1').get('/usersession/player1').status_code == 200
+    assert logged_in_http('player1').get('/sessionstarted/player1').status_code == 200
     assert logged_in_http('admin').get('/adminsession').status_code == 200
+    assert logged_in_http('player1').get('/usersession/player1').status_code == 200
 
 
 def test_pages_are_wired_to_the_socket_layer():
@@ -275,8 +278,8 @@ def test_start_session_is_gated_on_readiness():
     player2.emit('set_ready', {'ready': True})
     admin.emit('start_sessions')
     assert events_of(drain(admin), 'redirect_event')[-1] == '/adminsession'
-    assert events_of(drain(player1), 'redirect_event')[-1] == '/usersession/player1'
-    assert events_of(drain(player2), 'redirect_event')[-1] == '/usersession/player2'
+    assert events_of(drain(player1), 'redirect_event')[-1] == '/sessionstarted/player1'
+    assert events_of(drain(player2), 'redirect_event')[-1] == '/sessionstarted/player2'
 
 
 def test_disconnect_clears_readiness():
@@ -310,6 +313,122 @@ def test_unready_removes_the_participant_from_the_ready_list():
     assert 'player1' in latest_ready(admin), latest_ready(admin)
 
 
+def test_connected_users_are_shown_as_an_arena():
+    """Every user gets a rectangle; the old bottom list is gone."""
+    http = logged_in_http('player1')
+
+    welcome = http.get('/loggedin/player1').text
+    assert 'user-arena' in welcome
+    assert 'arena-center' in welcome
+    assert 'arena-ring' in welcome
+    # The rectangle display replaced the list at the bottom of the page.
+    assert 'id="user-list"' not in welcome
+    assert 'you are part of the show' in welcome
+
+    for path in ('/sessionmaster/admin', '/adminsession'):
+        page = logged_in_http('admin').get(path).text
+        assert 'user-arena' in page, path
+        assert 'arena-center' in page, path
+        assert 'id="user-list"' not in page, path
+
+    # The arena markup and its styles are served together with the pages.
+    css = http.get('/static/css/styles.css').text
+    assert '.arena-tile' in css
+    assert '.arena-master' in css
+
+
+def test_started_session_page_shows_the_notice():
+    """After the start every participant sees a "session has started" page."""
+    http = logged_in_http('player1')
+    page = http.get('/sessionstarted/player1')
+    assert page.status_code == 200
+    assert 'Session hat begonnen' in page.text
+    # The page keeps the stage content: arena, question and voting.
+    assert 'user-arena' in page.text
+    assert 'arena-center' in page.text
+    assert 'question-display' in page.text
+    assert 'vote-btn' in page.text
+
+    # It is wired to the socket layer like the other stage pages.
+    assert "socket.on('update_users'" in page.text
+    assert 'controls: false' in page.text
+
+    # The session master sees the same notice in their control panel.
+    master = logged_in_http('admin').get('/adminsession').text
+    assert 'Session hat begonnen' in master
+    assert 'session-live-banner' in master
+
+
+def test_started_session_page_is_guarded_per_identity():
+    """Only the participant themself may open their own started page."""
+    # A foreign identity is sent back to the login form.
+    http = app.test_client()
+    http.post('/', data={'username': 'player2'})
+    assert http.get('/sessionstarted/player1').status_code == 302
+
+    # The session master does not get a participant page.
+    assert logged_in_http('admin').get('/sessionstarted/admin').status_code == 302
+
+
+def test_participant_survives_a_page_redirect():
+    """A redirect opens a new socket before the old one is cleaned up.
+
+    Starting a session sends every client to another page, so the previous
+    socket disconnects while the new one is already registered. The stale
+    disconnect must not delete the participant that is still connected.
+    """
+    reset_clients()
+    admin = client('admin')
+    player1 = client('player1')
+    player1.emit('set_ready', {'ready': True})
+    drain(admin)
+    drain(player1)
+
+    # The new page of the same participant connects first...
+    new_socket = socketio.test_client(app, auth={'username': 'player1',
+                                                 'user_id': 'uid-player1'})
+    # ...and only afterwards the old socket reports its disconnect.
+    player1.disconnect()
+
+    assert new_socket.is_connected()
+    assert 'player1' in app_module.connected_users, app_module.connected_users
+    got = latest_user_list(new_socket)
+    assert got is not None and 'player1' in got, got
+    assert 'admin' in got, got
+
+    # A participant who really leaves is still removed.
+    new_socket.disconnect()
+    assert 'player1' not in app_module.connected_users, app_module.connected_users
+    assert 'player1' not in latest_user_list(admin)
+
+
+def test_one_browser_can_run_several_tabs():
+    """Tabs of one browser share the session cookie and keep their identity.
+
+    Every login overwrites ``session['username']``, so relying on that key
+    alone would bounce all tabs except the most recent one back to the login
+    page - which is exactly what happened when the master started a session.
+    """
+    browser = app.test_client()
+    browser.post('/', data={'username': 'player1'})
+    browser.post('/', data={'username': 'player2'})
+    browser.post('/', data={'username': 'admin'})  # the cookie now holds admin
+
+    for path in ('/loggedin/player1', '/sessionstarted/player1',
+                 '/loggedin/player2', '/sessionstarted/player2',
+                 '/sessionmaster/admin', '/adminsession'):
+        assert browser.get(path).status_code == 200, path
+
+    # Each tab authenticates its socket with its own user_id, so the three
+    # identities must not collapse into one.
+    ids = {}
+    for name in ('player1', 'player2', 'admin'):
+        path = '/adminsession' if name == 'admin' else '/sessionstarted/' + name
+        html = browser.get(path).get_data(as_text=True)
+        ids[name] = re.search(r'user_id: "([^"]+)"', html).group(1)
+    assert len(set(ids.values())) == 3, ids
+
+
 if __name__ == '__main__':
     tests = [test_login_routes,
              test_user_list_is_broadcast_to_everyone,
@@ -323,7 +442,12 @@ if __name__ == '__main__':
              test_set_ready_broadcast_reaches_all_clients,
              test_start_session_is_gated_on_readiness,
              test_disconnect_clears_readiness,
-             test_unready_removes_the_participant_from_the_ready_list]
+             test_unready_removes_the_participant_from_the_ready_list,
+             test_connected_users_are_shown_as_an_arena,
+             test_started_session_page_shows_the_notice,
+             test_started_session_page_is_guarded_per_identity,
+             test_participant_survives_a_page_redirect,
+             test_one_browser_can_run_several_tabs]
     failed = 0
     for test in tests:
         try:

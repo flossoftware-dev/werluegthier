@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Werluegthier: Session hat begonnen</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/user-dashboard.css') }}">
+</head>
+<body class="stage session-page">
+    <div class="connection-status disconnected" id="connection-status">offline</div>
+
+    <div class="username-badge">{{ username }}</div>
+    <div class="background-status" id="background-status">Current stage: {{ background.background }} {{ background.value }}</div>
+
+    <div id="dynamic-background" class="background-stage1">
+        <div class="content-display">
+            <div class="session-started-hero">
+                <span class="session-started-kicker">Live</span>
+                <h1 class="session-started-title">Session hat begonnen</h1>
+                <p class="session-started-note">
+                    Du bist dabei, {{ username }}. Die Fragen kommen vom Sessionmaster.
+                </p>
+            </div>
+
+            <div class="arena-wrap">
+                <div class="user-arena" id="user-arena">
+                    <div class="arena-center" id="arena-center"></div>
+                    <div class="arena-ring" id="arena-ring"></div>
+                </div>
+                <div class="arena-footer">
+                    verbundene Teilnehmer: <span id="user-count">0</span>
+                </div>
+            </div>
+
+            <div class="question-display" id="question-display">Warte auf die Frage vom Sessionmaster...</div>
+            <div class="vote-options">
+                <button class="vote-btn" data-option="A" type="button">A</button>
+                <button class="vote-btn" data-option="B" type="button">B</button>
+                <button class="vote-btn" data-option="C" type="button">C</button>
+                <button class="vote-btn" data-option="D" type="button">D</button>
+            </div>
+            <div class="vote-tally" id="vote-tally">Noch keine Stimmen</div>
+        </div>
+    </div>
+</body>
+<script>
+    window.werluegthier = {
+        username: "{{ username }}",
+        user_id: "{{ session['user_id'] }}",
+        controls: false
+    };
+</script>
+<script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+<script>{% include 'socket_client.js' %}</script>
+</html>

@@ -13,7 +13,16 @@
 
     <div id="dynamic-background" class="background-stage1">
         <div class="content-display">
-            <h1>Hello {{ username }}, you are part of the show</h1>
+            <h1 class="arena-title">Hello {{ username }}, you are part of the show</h1>
+            <div class="arena-wrap">
+                <div class="user-arena" id="user-arena">
+                    <div class="arena-center" id="arena-center"></div>
+                    <div class="arena-ring" id="arena-ring"></div>
+                </div>
+                <div class="arena-footer">
+                    Connected participants: <span id="user-count">0</span>
+                </div>
+            </div>
         </div>
     </div>
 
@@ -25,13 +34,6 @@
     <div class="ready-status" id="ready-status">
         {{ 'Ready' if ready else 'Not ready yet' }}
     </div>
-
-    <h2>List of connected users (<span id="user-count">0</span>):</h2>
-    <ul class="connected-users" id="user-list">
-        {% for user in users %}
-            <li>{{ user }}</li>
-        {% endfor %}
-    </ul>
 </body>
 <script>
     window.werluegthier = {

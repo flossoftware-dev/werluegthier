@@ -374,3 +374,189 @@ body {
     color: var(--success-color);
 }
 
+/* =====================================================
+    User arena: every connected user in a rectangle,
+    sessionmaster in the middle, clients around it
+    ===================================================== */
+.arena-wrap {
+    width: 100%;
+    max-width: 960px;
+    margin: 0 auto;
+    text-align: center;
+}
+
+.arena-title {
+    color: white;
+    font-size: 1.6em;
+    margin-bottom: 6px;
+    animation: fadeIn 0.5s ease;
+}
+
+.user-arena {
+    position: relative;
+    width: 100%;
+    height: 460px;
+    margin: 0 auto;
+}
+
+.arena-center,
+.arena-ring {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+}
+
+.arena-tile {
+    position: absolute;
+    width: 134px;
+    min-height: 76px;
+    transform: translate(-50%, -50%);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    padding: 10px;
+    background: rgba(255, 255, 255, 0.92);
+    border: 2px solid transparent;
+    border-radius: var(--border-radius);
+    box-shadow: var(--box-shadow);
+    transition: background 0.3s ease, border-color 0.3s ease;
+}
+
+.arena-name {
+    font-weight: 700;
+    color: var(--text-dark);
+    line-height: 1.2;
+    word-break: break-word;
+}
+
+.arena-role {
+    font-size: 0.72em;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    color: var(--secondary-color);
+}
+
+/* The session master always holds the middle and is always highlighted. */
+.arena-tile.arena-master {
+    background: var(--primary-color);
+    border-color: var(--warning-color);
+    box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35);
+}
+
+.arena-tile.arena-master .arena-name { color: var(--text-light); }
+
+.arena-tile.arena-master .arena-role { color: var(--warning-color); }
+
+/* The sessionmaster tile is pinned to the middle of the arena. */
+.arena-center .arena-tile {
+    left: 50%;
+    top: 50%;
+    width: 156px;
+    min-height: 92px;
+}
+
+/* The rectangle that belongs to the person looking at this page. */
+.arena-tile.arena-you {
+    border-color: var(--secondary-color);
+}
+
+/* Ready participants turn green. */
+.arena-tile.arena-ready {
+    background: var(--success-color);
+    border-color: #1e8449;
+}
+
+.arena-tile.arena-ready .arena-name { color: white; }
+
+.arena-tile.arena-ready .arena-role { color: #d5f5e3; }
+
+.arena-footer {
+    margin-top: 8px;
+    color: var(--text-light);
+    font-size: 0.9em;
+}
+
+@media (max-width: 768px) {
+    .user-arena { height: 380px; }
+
+    .arena-tile {
+        width: 104px;
+        min-height: 62px;
+        padding: 6px;
+    }
+}
+
+/* =====================================================
+   "Session hat begonnen" page
+   ===================================================== */
+.session-started-hero {
+    margin-bottom: 16px;
+}
+
+.session-started-kicker {
+    display: inline-block;
+    padding: 4px 14px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.18);
+    color: var(--text-light);
+    font-size: 0.8em;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+}
+
+.session-started-title {
+    margin: 10px 0 6px;
+    color: white;
+    font-size: 2.8em;
+    text-shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
+    animation: pulseGlow 2.4s ease-in-out infinite;
+}
+
+.session-started-note {
+    margin: 0;
+    color: rgba(255, 255, 255, 0.85);
+    font-size: 1em;
+}
+
+@keyframes pulseGlow {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.72; }
+}
+
+/* Live banner for the session master's light control panel, where the white
+   hero title of the participant page would be unreadable. */
+.session-live-banner {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 16px;
+    margin-bottom: 16px;
+    border-radius: var(--border-radius);
+    border-left: 4px solid var(--success-color);
+    background: rgba(39, 174, 96, 0.12);
+    color: var(--text-dark);
+    font-weight: 700;
+}
+
+.session-live-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--success-color);
+    animation: pulseGlow 1.6s ease-in-out infinite;
+}
+
+/* The arena stays flatter here, because this page also carries the question
+   and the voting options below it. */
+.session-page .user-arena { height: 320px; }
+
+@media (max-width: 768px) {
+    .session-started-title { font-size: 1.9em; }
+
+    .session-page .user-arena { height: 260px; }
+}
+
