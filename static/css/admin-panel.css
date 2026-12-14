@@ -29,3 +29,29 @@
 .admin-connection-status {
     background: var(--warning-color);
 }
+
+/* =====================================================
+   Contrast fixes
+   Several shared rules were written for the participants'
+   purple stage and render as near-white text on the light
+   master panel. Override them here, scoped to the panel so
+   the participant pages keep their white-on-gradient look.
+   ===================================================== */
+
+/* Lift the white panel off the plain page background. */
+body {
+    background: var(--bg-light);
+}
+
+/* 'Ready participants', the incoming answers and the vote tally are dark
+   text inside the light panel. */
+.session-master-panel .ready-count-row,
+.session-master-panel .answer-log,
+.session-master-panel .vote-tally {
+    color: var(--text-dark);
+}
+
+/* The question panel needs a bit more separation from the white panel. */
+.session-master-panel .question-panel {
+    background: #e2e8ea;
+}

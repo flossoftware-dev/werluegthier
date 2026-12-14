@@ -9,19 +9,13 @@
     <div class="connection-status disconnected" id="connection-status">offline</div>
 
     <div class="username-badge">{{ username }}</div>
-    <div class="background-status" id="background-status">Current stage: {{ background.background }} {{ background.value }}</div>
 
     <div id="dynamic-background" class="background-stage1">
         <div class="content-display">
             <div class="session-started-hero">
                 <span class="session-started-kicker">Live</span>
-                <h1 class="session-started-title">Session hat begonnen</h1>
-                <p class="session-started-note">
-                    Du bist dabei, {{ username }}. Die Fragen kommen vom Sessionmaster.
-                </p>
+                <h1 class="session-started-title" id="session-title">{% if turnuser %}{{ turnuser }}, bereit für die nächste Frage?{% endif %}</h1>
             </div>
-
-            <h2 class="turn-headline" id="turn-headline"></h2>
 
             <div class="arena-wrap">
                 <div class="user-arena" id="user-arena">
@@ -34,12 +28,15 @@
             </div>
 
             <div class="player-panel" id="question-area" style="display: none;">
-                <div class="question-display" id="question-display">Warte auf die Frage vom Sessionmaster...</div>
                 <div class="answer-row">
                     <input type="text" class="answer-input" id="answer-input"
                            maxlength="500" placeholder="Deine Antwort...">
                     <button class="btn btn-accent" id="answer-send-btn" type="button">Antwort senden</button>
                 </div>
+                <div class="peek-row">
+                    <button class="btn btn-primary peek-btn" id="peek-btn" type="button">Lösung nachschauen</button>
+                </div>
+                <div class="peek-display" id="peek-display" style="display: none;"></div>
             </div>
 
             <div class="judge-panel" id="judge-panel" style="display: none;">
@@ -56,6 +53,7 @@
     window.werluegthier = {
         username: "{{ username }}",
         user_id: "{{ session['user_id'] }}",
+        master: "{{ session_master }}",
         controls: false
     };
 </script>

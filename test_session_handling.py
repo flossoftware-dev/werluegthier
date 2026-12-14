@@ -11,8 +11,6 @@ import app as app_module
 import re
 import time
 
-DEFAULT_STAGE = {'background': 'color', 'value': '#667eea'}
-
 _clients = {}
 
 
@@ -75,11 +73,6 @@ def events_of(packets, name):
     return [pkt['args'][0] for pkt in packets if pkt['name'] == name]
 
 
-def user_lists(test_client):
-    """All user lists received since the last call (oldest first)."""
-    return events_of(drain(test_client), 'update_users')
-
-
 def latest_user_list(test_client):
     """The newest update_users list, without draining the queue again."""
     packets = test_client.get_received()
@@ -121,7 +114,7 @@ def test_login_routes():
     page = admin_http.get('/sessionmaster/admin')
     assert page.status_code == 200
     assert 'Session Master Control Panel' in page.text
-    assert 'Apply background for everyone' in page.text
+    assert 'Start session with connected users' in page.text
 
 
 def test_user_list_is_broadcast_to_everyone():
@@ -129,7 +122,7 @@ def test_user_list_is_broadcast_to_everyone():
     admin = client('admin')
     player1 = client('player1')
 
-    # Everyone, including the client that just connected, receives the full list.
+    # Everyone, including the newcomer, receives the full list.
     for test_client, expected in [(admin, ['admin']),
                                   (player1, ['admin', 'player1'])]:
         packets = drain(test_client)
@@ -137,8 +130,6 @@ def test_user_list_is_broadcast_to_everyone():
         assert lists, 'no update_users event received'
         for name in expected:
             assert name in lists[-1], (name, lists[-1])
-        # The stage a newcomer connects to is the one currently on the stage.
-        assert events_of(packets, 'update_background')[-1] == app_module.current_background
 
     player2 = client('player2')
     assert 'player2' in events_of(drain(player2), 'update_users')[-1]
@@ -150,65 +141,41 @@ def test_user_list_is_broadcast_to_everyone():
     assert 'player2' not in latest_user_list(player1)
 
 
-def test_background_change_reaches_all_sessions():
-    reset_clients()
-    admin = client('admin')
-    player1 = client('player1')
-    spectator = client('spectator')
-
-    admin.emit('change_background', {'background_type': 'color',
-                                     'value': '#ff0000'})
-
-    for test_client in (admin, player1, spectator):
-        got = events_of(drain(test_client), 'update_background')
-        assert got, 'no update_background event'
-        assert got[-1] == {'background': 'color', 'value': '#ff0000'}
-
-    # A page that reloads or connects later sees the stage as it is now.
-    latecomer = client('latecomer')
-    assert events_of(drain(latecomer), 'update_background')[-1] == {
-        'background': 'color', 'value': '#ff0000'}
-
-    # A client asking for the current stage gets only the answer itself.
-    latecomer.emit('current_background', {})
-    assert events_of(drain(latecomer), 'update_background') == [
-        {'background': 'color', 'value': '#ff0000'}]
-    assert not user_lists(latecomer)
-
-
-def test_stage_survives_a_page_reload():
-    http = logged_in_http('player1')
-    page = http.get('/loggedin/player1')
-    assert '#ff0000' in page.text
-    assert 'Current stage: color #ff0000' in page.text
-
-
 def test_payloads_are_sanitized_before_they_reach_a_client():
+    """Malformed or out-of-policy payloads are dropped, never forwarded."""
+    reset_clients()
     admin = client('admin')
     player1 = client('player1')
     drain(admin)
     drain(player1)
 
-    admin.emit('change_background', {'background_type': 'color',
-                                     'value': '#0000ff"><script>alert(1)</script>'})
-    admin.emit('change_background', {'background_type': 'image',
-                                     'value': 'url(evil)'})
-    admin.emit('change_background', 'not-a-dict')
-
+    # A question must be a dict with a short string field; anything else is
+    # dropped silently instead of being broadcast.
+    admin.emit('question', 'not-a-dict')
+    admin.emit('question', {'question': 'x' * 500})
+    admin.emit('question', {'question': 42})
     for test_client in (admin, player1):
-        got = events_of(drain(test_client), 'update_background')
-        assert len(got) == 3, got
-        for payload in got:
-            assert payload['background'] == 'color'
-            assert payload['value'] == '#2c3e50', payload
-            assert '<' not in payload['value']
+        assert not events_of(drain(test_client), 'update_question')
 
-    # A preset CSS class is a legitimate stage and passes unchanged.
-    admin.emit('change_background', {'background_type': 'class',
-                                     'value': 'bg-color-red'})
+    # A well-formed question passes through to everybody.
+    admin.emit('question', {'question': 'Was ist 2 + 2?'})
     for test_client in (admin, player1):
-        assert events_of(drain(test_client), 'update_background')[-1] == {
-            'background': 'class', 'value': 'bg-color-red'}
+        got = events_of(drain(test_client), 'update_question')
+        assert got and got[-1]['question'] == 'Was ist 2 + 2?', got
+
+    # Only the preset vote options are counted; junk votes change nothing.
+    admin.emit('vote', {'option': 'E'})
+    admin.emit('vote', 'not-a-dict')
+    for test_client in (admin, player1):
+        assert not events_of(drain(test_client), 'update_votes')
+    admin.emit('vote', {'option': 'A'})
+    got = events_of(drain(admin), 'update_votes')
+    assert got and got[-1]['tally'] == {'A': 1}, got
+
+    # Only 'ok' and 'peek' are accepted judgments; anything else is dropped.
+    admin.emit('set_verdict', {'verdict': 'maybe'})
+    admin.emit('set_verdict', 'not-a-dict')
+    assert not events_of(drain(admin), 'update_verdicts')
 
 
 def test_start_session_sends_every_client_to_its_own_view():
@@ -221,25 +188,29 @@ def test_start_session_sends_every_client_to_its_own_view():
     admin.emit('start_sessions')
     assert events_of(drain(admin), 'redirect_event')[-1] == '/adminsession'
     # The participants land on the "session has started" page.
-    assert events_of(drain(player1), 'redirect_event')[-1] == '/sessionstarted/player1'
+    assert events_of(drain(player1), 'redirect_event')[-1] == \
+        '/sessionstarted/player1'
 
     # The URLs the clients are sent to are guarded per identity.
-    assert logged_in_http('player1').get('/sessionstarted/player1').status_code == 200
+    assert logged_in_http('player1').get(
+        '/sessionstarted/player1').status_code == 200
     assert logged_in_http('admin').get('/adminsession').status_code == 200
-    assert logged_in_http('player1').get('/usersession/player1').status_code == 200
+    assert logged_in_http('player1').get(
+        '/usersession/player1').status_code == 200
 
 
 def test_pages_are_wired_to_the_socket_layer():
     master = logged_in_http('admin').get('/sessionmaster/admin').text
     assert 'start-session-btn' in master
-    assert 'apply-background-btn' in master
     assert 'controls: true' in master
-    assert "socket.on('update_background'" in master  # shared client inlined
-
+    assert "socket.on('update_question'" in master  # shared client inlined
+    # The question panel is hidden on the pre-start control page; it only
+    # shows up on the stage page after the session was started.
+    assert "page: 'control'" in master
     stage = logged_in_http('player1').get('/usersession/player1').text
     assert 'dynamic-background' in stage
     assert 'controls: false' in stage
-    assert 'background-status' in stage
+    assert 'session-title' in stage
 
 
 def test_disconnect_removes_the_client_for_everyone_else():
@@ -297,8 +268,10 @@ def test_start_session_is_gated_on_readiness():
     player2.emit('set_ready', {'ready': True})
     admin.emit('start_sessions')
     assert events_of(drain(admin), 'redirect_event')[-1] == '/adminsession'
-    assert events_of(drain(player1), 'redirect_event')[-1] == '/sessionstarted/player1'
-    assert events_of(drain(player2), 'redirect_event')[-1] == '/sessionstarted/player2'
+    assert events_of(drain(player1), 'redirect_event')[-1] == \
+        '/sessionstarted/player1'
+    assert events_of(drain(player2), 'redirect_event')[-1] == \
+        '/sessionstarted/player2'
 
 
 def test_disconnect_clears_readiness():
@@ -365,9 +338,9 @@ def test_started_session_page_shows_the_notice():
     # The page keeps the stage content: arena, question and the game controls.
     assert 'user-arena' in page.text
     assert 'arena-center' in page.text
-    assert 'question-display' in page.text
-    # The round-based game: turn headline, answer bar and judgment buttons.
-    assert 'turn-headline' in page.text
+    assert 'session-title' in page.text
+    # The round-based game: the yellow arena border marks the turn, the
+    # headline holds the question, plus answer bar and judgment buttons.
     assert 'answer-input' in page.text
     assert 'verdict-ok-btn' in page.text
     assert 'verdict-peek-btn' in page.text
@@ -392,7 +365,8 @@ def test_started_session_page_is_guarded_per_identity():
     assert http.get('/sessionstarted/player1').status_code == 302
 
     # The session master does not get a participant page.
-    assert logged_in_http('admin').get('/sessionstarted/admin').status_code == 302
+    page = logged_in_http('admin').get('/sessionstarted/admin')
+    assert page.status_code == 302
 
 
 def test_participant_survives_a_page_redirect():
@@ -423,7 +397,8 @@ def test_participant_survives_a_page_redirect():
 
     # A participant who really leaves is still removed.
     new_socket.disconnect()
-    assert 'player1' not in app_module.connected_users, app_module.connected_users
+    assert 'player1' not in app_module.connected_users, \
+        app_module.connected_users
     assert 'player1' not in latest_user_list(admin)
 
 
@@ -448,7 +423,8 @@ def test_one_browser_can_run_several_tabs():
     # identities must not collapse into one.
     ids = {}
     for name in ('player1', 'player2', 'admin'):
-        path = '/adminsession' if name == 'admin' else '/sessionstarted/' + name
+        base = '/sessionstarted/'
+        path = '/adminsession' if name == 'admin' else base + name
         html = browser.get(path).get_data(as_text=True)
         ids[name] = re.search(r'user_id: "([^"]+)"', html).group(1)
     assert len(set(ids.values())) == 3, ids
@@ -486,7 +462,8 @@ def test_credits_start_at_zero_for_every_session():
 
     # The server keeps the board for the whole session.
     assert app_module.credits, 'credits were never initialised'
-    assert all(value == 0 for value in app_module.credits.values()), app_module.credits
+    values = app_module.credits.values()
+    assert all(value == 0 for value in values), app_module.credits
     assert 'latecomer' in app_module.credits, app_module.credits
 
 
@@ -512,18 +489,20 @@ def test_round_based_game_flow():
     assert turns and turns[-1]['turn'] == 'player1', turns
     assert app_module.current_turn() == 'player1', app_module.turn_order
 
-    # The question reaches only the participant whose turn it is.
+    # The question is broadcast to every client and replaces the headline.
     admin.emit('question', {'question': 'Hauptstadt von Deutschland?'})
-    assert events_of(drain(player1), 'update_question'), \
-        'the player up got no question'
-    assert not events_of(drain(player2), 'update_question'), \
-        'a player who is not up must not get the question'
+    for test_client in (admin, player1, player2):
+        got_question = events_of(drain(test_client), 'update_question')
+        assert got_question and \
+            got_question[-1]['question'] == 'Hauptstadt von Deutschland?', \
+            (test_client, got_question)
 
-    # The answer of the player up goes to the session master only.
+    # The answer is broadcast to every client - it is displayed exactly
+    # where the judges make their decision.
     player1.emit('submit_answer', {'answer': 'Berlin'})
-    got = events_of(drain(admin), 'receive_answer')
-    assert got and got[-1]['answer'] == 'Berlin', got
-    assert not events_of(drain(player2), 'receive_answer')
+    for test_client in (admin, player1, player2):
+        got = events_of(drain(test_client), 'receive_answer')
+        assert got and got[-1]['answer'] == 'Berlin', (test_client, got)
 
     # The other participant judges; everybody sees the judgment.
     player2.emit('set_verdict', {'verdict': 'ok'})
@@ -553,11 +532,143 @@ def test_round_based_game_flow():
         assert needle in css, needle
 
 
+def test_next_turn_is_gated_on_a_complete_round():
+    """The turn passes only when the turnuser answered and every other
+    participant judged; a reloaded tab sees the running answer again."""
+    reset_clients()
+    admin = client('admin')
+    player1 = client('player1')
+    player2 = client('player2')
+    for test_client in (admin, player1, player2):
+        drain(test_client)
+
+    player1.emit('set_ready', {'ready': True})
+    player2.emit('set_ready', {'ready': True})
+    admin.emit('start_sessions')
+    for test_client in (admin, player1, player2):
+        drain(test_client)
+
+    # Nobody has answered yet -> the master may not pass the turn, and the
+    # rejection names the participants whose action is missing.
+    admin.emit('next_turn', {})
+    got = events_of(drain(admin), 'next_turn_rejected')
+    assert got, 'next_turn was not rejected'
+    assert 'player1' in got[-1]['message'], got[-1]
+    assert app_module.current_turn() == 'player1', app_module.turn_order
+
+    # The turnuser answered, but player2 has not judged yet.
+    player1.emit('submit_answer', {'answer': 'Berlin'})
+    for test_client in (admin, player1, player2):
+        drain(test_client)
+    admin.emit('next_turn', {})
+    got = events_of(drain(admin), 'next_turn_rejected')
+    assert got, 'next_turn was not rejected'
+    assert 'player2' in got[-1]['message'], got[-1]
+    assert app_module.current_turn() == 'player1', app_module.turn_order
+
+    # A tab that reloads mid-round receives the running answer again, so
+    # the gate can be rebuilt after the refresh.
+    reloaded = client('player3')
+    got = events_of(drain(reloaded), 'receive_answer')
+    assert got and got[-1]['answer'] == 'Berlin', got
+
+    # The newcomer joined the round and still has to judge.
+    admin.emit('next_turn', {})
+    assert events_of(drain(admin), 'next_turn_rejected'), 'not rejected'
+
+    player2.emit('set_verdict', {'verdict': 'ok'})
+    reloaded.emit('set_verdict', {'verdict': 'peek'})
+    for test_client in (admin, player2, reloaded):
+        drain(test_client)
+
+    # Every action is in -> the master may pass the turn.
+    admin.emit('next_turn', {})
+    packets = drain(admin)
+    turns = events_of(packets, 'update_turn')
+    assert turns and turns[-1]['turn'] == 'player2', turns
+    assert not events_of(packets, 'next_turn_rejected'), packets
+    assert app_module.current_turn() == 'player2', app_module.turn_order
+
+    # The stage page ships the gate: the button starts disabled and the
+    # client reacts to a rejected turn change.
+    stage = logged_in_http('admin').get('/adminsession').text
+    assert re.search(r'id="next-turn-btn"[^>]*disabled', stage), \
+        'next-turn button does not start disabled'
+    assert "socket.on('next_turn_rejected'" in stage
+
+
+def test_session_master_name_is_taken_from_the_login_input():
+    """The master button makes the typed username the session master."""
+    reset_clients()
+    try:
+        # 1. A plain login does not change the master.
+        plain = app.test_client()
+        r = plain.post('/', data={'username': 'admin'})
+        assert r.status_code == 302
+        assert r.headers['Location'] == '/sessionmaster/admin'
+        assert app_module.SESSION_MASTER == 'admin'
+
+        # 2. The master button uses the typed name as the session master.
+        app_module.connected_users.clear()
+        http = app.test_client()
+        r = http.post('/', data={'username': 'holly', 'as_master': '1'})
+        assert r.status_code == 302
+        assert r.headers['Location'] == '/sessionmaster/holly'
+        assert app_module.SESSION_MASTER == 'holly'
+        page = http.get('/sessionmaster/holly').text
+        assert 'master: "holly"' in page
+
+        # 3. The old default is locked out of the master routes.
+        assert logged_in_http('admin').get('/sessionmaster/admin') \
+            .status_code == 302
+    finally:
+        app_module.SESSION_MASTER = 'admin'
+        reset_clients()
+
+
+def test_peek_alert_reaches_the_session_master():
+    """A peek stays private to the turnuser, but the master is informed."""
+    reset_clients()
+    admin = client('admin')
+    player1 = client('player1')
+    player2 = client('player2')
+    for test_client in (admin, player1, player2):
+        drain(test_client)
+
+    player1.emit('set_ready', {'ready': True})
+    player2.emit('set_ready', {'ready': True})
+    admin.emit('start_sessions')
+    for test_client in (admin, player1, player2):
+        drain(test_client)
+
+    # A real bank question, so the peek finds a stored solution.
+    assert app_module.QUESTIONS, 'question bank is empty'
+    entry = app_module.QUESTIONS[0]
+    admin.emit('question', {'question': entry['question']})
+    for test_client in (admin, player1, player2):
+        drain(test_client)
+
+    # A participant who is not up may not peek and triggers no alert.
+    player2.emit('peek_answer', {})
+    assert not events_of(drain(player2), 'peek_result')
+    assert not events_of(drain(admin), 'peek_alert')
+
+    # The turnuser receives the solution privately...
+    player1.emit('peek_answer', {})
+    got = events_of(drain(player1), 'peek_result')
+    assert got and got[-1]['answer'] == entry['answer'], got
+    # ...and the session master is informed about the peek.
+    alert = events_of(drain(admin), 'peek_alert')
+    assert alert and alert[-1]['username'] == 'player1', alert
+    assert alert[-1]['question'] == entry['question'], alert
+    # The other participant gets neither the solution nor the alert.
+    assert not events_of(drain(player2), 'peek_result')
+    assert not events_of(drain(player2), 'peek_alert')
+
+
 if __name__ == '__main__':
     tests = [test_login_routes,
              test_user_list_is_broadcast_to_everyone,
-             test_background_change_reaches_all_sessions,
-             test_stage_survives_a_page_reload,
              test_payloads_are_sanitized_before_they_reach_a_client,
              test_start_session_sends_every_client_to_its_own_view,
              test_pages_are_wired_to_the_socket_layer,
@@ -573,7 +684,10 @@ if __name__ == '__main__':
              test_participant_survives_a_page_redirect,
              test_one_browser_can_run_several_tabs,
              test_credits_start_at_zero_for_every_session,
-             test_round_based_game_flow]
+             test_round_based_game_flow,
+             test_next_turn_is_gated_on_a_complete_round,
+             test_session_master_name_is_taken_from_the_login_input,
+             test_peek_alert_reaches_the_session_master]
     failed = 0
     for test in tests:
         try:
@@ -584,7 +698,3 @@ if __name__ == '__main__':
         else:
             print('ok   %s' % test.__name__)
     print('%d of %d checks passed' % (len(tests) - failed, len(tests)))
-
-
-
-

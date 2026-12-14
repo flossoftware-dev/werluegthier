@@ -20,52 +20,21 @@
 
         <div class="ready-count-row">Ready participants: <span id="ready-count">0</span></div>
 
-        <div class="background-selector">
-            <h2>Stage background</h2>
-
-            <div class="background-selector-row">
-                <label for="background-mode">Background mode</label>
-                <select id="background-mode">
-                    <option value="color">Solid color</option>
-                    <option value="class">Preset stage (CSS class)</option>
-                </select>
-            </div>
-
-            <div class="background-selector-row">
-                <label for="background-color">Color</label>
-                <input type="color" id="background-color"
-                       value="{% if background and background.background == 'color' %}{{ background.value }}{% else %}#667eea{% endif %}">
-            </div>
-
-            <div class="background-selector-row">
-                <label for="background-preset">Preset stage</label>
-                <select id="background-preset">
-                    <option value="">(none)</option>
-                    <option value="background-stage1">Stage 1 (gradient)</option>
-                    <option value="bg-color-red">Red stage</option>
-                    <option value="bg-color-blue">Blue studio</option>
-                    <option value="bg-color-green">Green stage</option>
-                    <option value="bg-color-purple">Purple stage</option>
-                    <option value="bg-color-orange">Orange stage</option>
-                    <option value="bg-color-dark">Dark stage</option>
-                    <option value="bg-color-light">Light stage</option>
-                </select>
-            </div>
-
-            <div class="background-status" id="background-status">Current stage: {{ background.background }} {{ background.value }}</div>
-        </div>
-
         <div class="question-panel">
             <h2>Current question</h2>
             <div class="question-row">
                 <label for="question-input">Question</label>
-                <input type="text" id="question-input" maxlength="200">
+                <select id="question-input">
+                    <option value="">-- Bitte Frage auswählen --</option>
+                    {% for item in questions %}
+                    <option value="{{ item.question }}">{{ item.question }}</option>
+                    {% endfor %}
+                </select>
             </div>
             <div class="vote-tally" id="vote-tally">No votes yet</div>
         </div>
 
         <div class="session-control-buttons">
-            <button class="btn btn-primary" id="apply-background-btn" type="button">Apply background for everyone</button>
             <button class="btn btn-accent" id="start-session-btn" type="button">Start session with connected users</button>
             <button class="btn btn-primary" id="broadcast-question-btn" type="button">Broadcast question</button>
         </div>
@@ -76,7 +45,11 @@
     window.werluegthier = {
         username: "{{ username }}",
         user_id: "{{ session['user_id'] }}",
-        controls: true
+        master: "{{ session_master }}",
+        controls: true,
+        // 'control': pre-start page, the question panel stays hidden until
+        // the session was started (the stage page then shows it).
+        page: 'control'
     };
 </script>
 <script>{% include 'socket_client.js' %}</script>

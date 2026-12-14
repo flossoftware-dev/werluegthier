@@ -12,11 +12,12 @@
     <form method="POST" class="login-form">
         <label for="username">Username:</label>
         <input type="text" id="username" name="username">
-        <button type="submit">Submit</button>
-    </form>
-    <form method="POST" class="login-form">
-        <input type="hidden" name="username" value="admin">
-        <button type="submit">Login as Sessionmaster</button>
+        <div class="login-buttons">
+            <button type="submit" name="as_master" value="1">
+                Sessionmaster login
+            </button>
+            <button type="submit">User login</button>
+        </div>
     </form>
 </body>
 </html>

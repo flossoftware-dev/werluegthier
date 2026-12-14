@@ -7,15 +7,10 @@
  */
 (function () {
     var cfg = window.werluegthier || { username: '', user_id: '', controls: false };
+    var masterName = cfg.master || 'admin';
 
     var statusEl = document.getElementById('connection-status');
     var countEl = document.getElementById('user-count');
-    var stageEl = document.getElementById('background-status');
-    var colorEl = document.getElementById('background-color');
-    var presetEl = document.getElementById('background-preset');
-    var stageBox = document.getElementById('dynamic-background');
-    var modeEl = document.getElementById('background-mode');
-    var questionEl = document.getElementById('question-display');
     var questionInput = document.getElementById('question-input');
     var questionBtn = document.getElementById('broadcast-question-btn');
     var tallyEl = document.getElementById('vote-tally');
@@ -26,7 +21,8 @@
     var lastReady = [];  // the readiness the server told us about last
 
     // Round-based game: headline, answer bar and judgment buttons.
-    var turnHeadlineEl = document.getElementById('turn-headline');
+    // The turn is shown by the yellow arena border, not by a text headline.
+    var sessionTitleEl = document.getElementById('session-title');
     var playerPanelEl = document.getElementById('question-area');
     var answerInput = document.getElementById('answer-input');
     var answerBtn = document.getElementById('answer-send-btn');
@@ -35,59 +31,38 @@
     var verdictPeekBtn = document.getElementById('verdict-peek-btn');
     var answerLogEl = document.getElementById('answer-log');
     var nextTurnBtn = document.getElementById('next-turn-btn');
+    var peekBtn = document.getElementById('peek-btn');
+    var peekDisplayEl = document.getElementById('peek-display');
+
+    // The question panel is only part of the running session: on the
+    // pre-start control page it stays hidden until the master starts the
+    // session, which redirects to the stage page.
+    var masterPanelEl = document.querySelector('.session-master-panel');
+    if (cfg.page === 'control' && masterPanelEl) {
+        var masterQuestionPanelEl = masterPanelEl.querySelector(
+            '.question-panel');
+        if (masterQuestionPanelEl) {
+            masterQuestionPanelEl.style.display = 'none';
+        }
+    }
 
     // The arena replaces the plain user list: one rectangle per connected
     // user, the sessionmaster fixed in the middle, the clients on a ring.
     var arenaEl = document.getElementById('user-arena');
     var ringEl = document.getElementById('arena-ring');
     var centerEl = document.getElementById('arena-center');
-    var MASTER_NAME = 'admin';
     var arenaTiles = [];
     var allTiles = [];
     var lastCredits = {};  // username -> credits, as the server reported them
-    var lastTurn = null;      // username of the participant whose turn it is
+    var turnUser = null;      // the "turnuser": participant whose turn it is
     var lastVerdicts = {};    // username -> 'ok' | 'peek', as the server reported them
+    var lastAnswer = null;    // text of the current answer
+    var answerOwner = null;   // username of the participant who answered
+    var lastUsers = [];       // connected users as the server reported them
 
     // Re-space the ring whenever the arena is resized or the window changes.
     if (window.addEventListener) {
         window.addEventListener('resize', layoutArena);
-    }
-
-    var appliedBodyClass = null;
-    var appliedBoxClass = null;
-
-    function swapClass(el, cssClass) {
-        // Remove only the class that this client previously applied, keep
-        // the classes that the template put on the element.
-        var previous = el === document.body ? appliedBodyClass : appliedBoxClass;
-        if (previous) { el.classList.remove(previous); }
-        if (el === document.body) { appliedBodyClass = cssClass; }
-        else { appliedBoxClass = cssClass; }
-        el.classList.add(cssClass);
-    }
-
-    function setStage(data) {
-        var cssClass = data.background === 'class' ? data.value : null;
-        var color = data.background === 'color' ? data.value : null;
-
-        if (document.body.style) {
-            if (cssClass) {
-                document.body.style.backgroundColor = '';
-                swapClass(document.body, cssClass);
-            } else {
-                if (appliedBodyClass) { document.body.classList.remove(appliedBodyClass); appliedBodyClass = null; }
-                document.body.style.backgroundColor = color;
-            }
-        }
-        if (stageBox) {
-            if (cssClass) {
-                stageBox.style.backgroundColor = '';
-                swapClass(stageBox, cssClass);
-            } else {
-                if (appliedBoxClass) { stageBox.classList.remove(appliedBoxClass); appliedBoxClass = null; }
-                stageBox.style.backgroundColor = color;
-            }
-        }
     }
 
     function setStatus(online) {
@@ -178,8 +153,14 @@
             tile.classList.toggle('arena-verdict-peek', verdict === 'peek');
             var el = tile.querySelector('.arena-verdict');
             if (el) {
-                el.textContent = verdict === 'ok' ? 'ok gut'
-                                 : (verdict === 'peek' ? 'Nachgeschaut!!!11elf' : '');
+                if (name === answerOwner && lastAnswer) {
+                    // The answer of the turnuser fills the verdict slot of
+                    // their own rectangle - the judges read it right there.
+                    el.textContent = lastAnswer;
+                } else {
+                    el.textContent = verdict === 'ok' ? 'ok gut'
+                                     : (verdict === 'peek' ? 'Nachgeschaut!!!11elf' : '');
+                }
             }
         }
     }
@@ -187,44 +168,70 @@
     function renderVerdicts(data) {
         lastVerdicts = (data && data.verdicts) ? data.verdicts : {};
         paintVerdicts();
+        refreshNextTurnBtn();
     }
 
     function renderTurn(data) {
-        lastTurn = (data && data.turn) ? data.turn : null;
-        if (turnHeadlineEl) {
-            turnHeadlineEl.textContent = lastTurn ? (lastTurn + ' ist dran') : '';
+        turnUser = (data && data.turn) ? data.turn : null;
+        // The headline prompts the next question - the master's question then
+        // replaces this title on every client. The turn itself is marked by
+        // the yellow arena border, so there is no separate "X ist dran" line.
+        if (sessionTitleEl) {
+            sessionTitleEl.textContent = turnUser ? (turnUser + ', bereit für die nächste Frage?') : '';
         }
         // The participant whose turn it is answers; everybody else (the other
         // participants and the session master) judges.
-        var myTurn = lastTurn === cfg.username;
+        var myTurn = turnUser === cfg.username;
         if (playerPanelEl) { playerPanelEl.style.display = myTurn ? '' : 'none'; }
-        if (judgePanelEl) { judgePanelEl.style.display = lastTurn ? '' : 'none'; }
+        if (judgePanelEl) { judgePanelEl.style.display = (!myTurn && turnUser) ? '' : 'none'; }
         if (answerInput) { answerInput.value = ''; }
+        // The peeked solution belongs to the finished round and disappears.
+        if (peekDisplayEl) {
+            peekDisplayEl.textContent = '';
+            peekDisplayEl.style.display = 'none';
+        }
+        clearAnswer();
         paintArena();
+        refreshNextTurnBtn();
     }
 
     function renderAnswer(data) {
-        // Session master only: the answer of the participant whose turn it is.
-        if (!answerLogEl) { return; }
-        var line = document.createElement('div');
-        line.className = 'answer-line';
-        line.textContent = ((data && data.username) ? data.username : '?') + ': ' +
-                           ((data && data.answer) ? data.answer : '');
-        answerLogEl.appendChild(line);
+        // The answer is shown in the verdict slot (.arena-verdict) of the
+        // arena rectangle of the participant who answered. The master's
+        // question panel keeps a copy in its answer log as well.
+        lastAnswer = (data && data.answer) ? data.answer : '';
+        answerOwner = (data && data.username) ? data.username : null;
+        paintVerdicts();
+        if (answerLogEl) {
+            // Only the previous answer line is replaced; the peek alerts
+            // of this round stay, so the master still sees that the
+            // player looked up the solution before answering.
+            var stale = answerLogEl.querySelectorAll('.answer-line');
+            for (var s = 0; s < stale.length; s++) {
+                stale[s].parentNode.removeChild(stale[s]);
+            }
+            var line = document.createElement('div');
+            line.className = 'answer-line';
+            line.textContent = ((data && data.username)
+                                ? data.username + ': ' : '') + lastAnswer;
+            answerLogEl.appendChild(line);
+            answerLogEl.style.display = '';
+        }
+        refreshNextTurnBtn();
     }
 
     function paintArena() {
         for (var i = 0; i < allTiles.length; i++) {
             var tile = allTiles[i];
             var name = tile.getAttribute('data-user');
-            tile.classList.toggle('arena-master', name === MASTER_NAME);
+            tile.classList.toggle('arena-master', name === masterName);
             tile.classList.toggle('arena-you', name === cfg.username);
             tile.classList.toggle('arena-ready', lastReady.indexOf(name) !== -1);
             // The rectangle of the participant whose turn it is is yellow.
-            tile.classList.toggle('arena-turn', name === lastTurn);
+            tile.classList.toggle('arena-turn', name === turnUser);
             var role = tile.querySelector('.arena-role');
             if (role) {
-                role.textContent = name === MASTER_NAME ? 'Sessionmaster'
+                role.textContent = name === masterName ? 'Sessionmaster'
                                      : (name === cfg.username ? 'You' : '');
             }
         }
@@ -243,7 +250,7 @@
         var clients = [];
         var hasMaster = false;
         for (var i = 0; i < users.length; i++) {
-            if (users[i] === MASTER_NAME && !hasMaster) {
+            if (users[i] === masterName && !hasMaster) {
                 hasMaster = true;
                 // The sessionmaster always occupies the middle of the arena.
                 var masterTile = buildArenaTile(users[i]);
@@ -278,7 +285,10 @@
     }
 
     function renderUsers(users) {
+        users = users || [];
+        lastUsers = users;
         if (countEl) { countEl.textContent = users.length; }
+        refreshNextTurnBtn();
         if (renderArena(users)) { return; }
         // Fall back to the plain list on pages that do not use the arena.
         var ul = document.getElementById('user-list');
@@ -315,33 +325,57 @@
         socket.emit('set_ready', { ready: readyState });
     }
 
-    function applyBackground(data) {
-        if (!data) { return; }
-        setStage(data);
-        if (stageEl) {
-            stageEl.textContent = 'Current stage: ' + data.background + ' ' + data.value;
+    function clearAnswer() {
+        // A new question or a passed turn clears the answer from the arena
+        // tile and from the answer log of the master's question panel.
+        lastAnswer = null;
+        answerOwner = null;
+        if (answerLogEl) {
+            answerLogEl.textContent = '';
+            answerLogEl.style.display = 'none';
         }
+        paintVerdicts();
+        // A new question drops the server-side answer too, so the master's
+        // next-turn gate has to close again.
+        refreshNextTurnBtn();
+    }
+
+    function roundComplete() {
+        // The master may pass the turn only once the turnuser answered and
+        // every other participant placed their judgment.
+        if (!turnUser || !lastAnswer || answerOwner !== turnUser) {
+            return false;
+        }
+        for (var i = 0; i < lastUsers.length; i++) {
+            var name = lastUsers[i];
+            if (name === masterName || name === turnUser) { continue; }
+            if (!lastVerdicts[name]) { return false; }
+        }
+        return true;
+    }
+
+    function refreshNextTurnBtn() {
+        if (!nextTurnBtn) { return; }
+        var complete = roundComplete();
+        nextTurnBtn.disabled = !complete;
+        nextTurnBtn.title = complete
+            ? '' : 'Warte auf Antwort und alle Urteile';
     }
 
     function renderQuestion(data) {
-        if (!questionEl) { return; }
-        questionEl.textContent = data && data.question ? data.question : 'Waiting for the session master...';
-    }
-
-    function currentBackgroundPayload() {
-        if (modeEl && presetEl && modeEl.value === 'class') {
-            return { background_type: 'class', value: presetEl.value };
+        var question = data && data.question ? data.question : '';
+        // The master's question only replaces the hero title - no separate
+        // question box is shown on the participant pages.
+        if (sessionTitleEl && question) {
+            sessionTitleEl.textContent = question;
         }
-        return { background_type: 'color', value: colorEl ? colorEl.value : '' };
-    }
-
-    function sendBackgroundChange() {
-        var payload = currentBackgroundPayload();
-        if (!payload.value) {
-            console.warn('No background selected, nothing emitted');
-            return;
+        // The server drops the answers of the finished round with the new
+        // question, so the display has to follow.
+        if (peekDisplayEl) {
+            peekDisplayEl.textContent = '';
+            peekDisplayEl.style.display = 'none';
         }
-        socket.emit('change_background', payload);
+        clearAnswer();
     }
 
     function startSession() {
@@ -387,6 +421,52 @@
         socket.emit('set_verdict', { verdict: verdict });
     }
 
+    function peekAnswer() {
+        // Only the participant whose turn it is may look up the solution;
+        // the server enforces this as well.
+        if (!socket.connected) {
+            console.warn('Not connected, solution not requested');
+            return;
+        }
+        socket.emit('peek_answer', {});
+    }
+
+    function renderPeek(data) {
+        // The solution and its trivia are shown to the peeking player only.
+        if (!peekDisplayEl) { return; }
+        var lines = [];
+        if (data && data.answer) { lines.push('Antwort: ' + data.answer); }
+        var hints = (data && data.hints) ? data.hints : [];
+        for (var i = 0; i < hints.length; i++) {
+            if (hints[i]) { lines.push('• ' + hints[i]); }
+        }
+        if (!lines.length) {
+            lines.push('Keine Lösung für diese Frage hinterlegt.');
+        }
+        peekDisplayEl.textContent = '';
+        for (var j = 0; j < lines.length; j++) {
+            var line = document.createElement('div');
+            line.className = 'peek-line';
+            line.textContent = lines[j];
+            peekDisplayEl.appendChild(line);
+        }
+        peekDisplayEl.style.display = '';
+    }
+
+    function renderPeekAlert(data) {
+        // Only the session master receives this alert. It lands in the
+        // answer log of the question panel, so the master can weigh the
+        // peek when judging the answer of the round. The log is cleared
+        // with every new question and passed turn.
+        var name = (data && data.username) ? data.username : 'Jemand';
+        if (!answerLogEl) { return; }
+        var line = document.createElement('div');
+        line.className = 'peek-alert-line';
+        line.textContent = name + ' hat die Lösung nachgeschaut';
+        answerLogEl.appendChild(line);
+        answerLogEl.style.display = '';
+    }
+
     var socket = io({
         auth: {
             username: cfg.username,
@@ -396,8 +476,6 @@
 
     socket.on('connect', function () {
         setStatus(true);
-        // Ask the server for the stage that is currently in use.
-        socket.emit('current_background', {});
     });
     socket.on('disconnect', function () { setStatus(false); });
     socket.on('connect_error', function (err) {
@@ -407,18 +485,22 @@
 
     // Server -> client updates
     socket.on('update_users', renderUsers);
-    socket.on('update_background', applyBackground);
     socket.on('update_question', renderQuestion);
     socket.on('update_ready', renderReady);
     socket.on('update_credits', renderCredits);
     socket.on('update_turn', renderTurn);
     socket.on('update_verdicts', renderVerdicts);
     socket.on('receive_answer', renderAnswer);
-    socket.on('rate_limited', function (data) {
-        console.warn(data && data.message ? data.message : 'Rate limited');
-    });
+    socket.on('peek_result', renderPeek);
+    socket.on('peek_alert', renderPeekAlert);
     socket.on('session_not_ready', function (data) {
         console.warn(data && data.message ? data.message : 'Session not ready yet');
+    });
+    // The server refused to pass the turn: the round is not complete yet.
+    // The button is already disabled, so this only surfaces the reason.
+    socket.on('next_turn_rejected', function (data) {
+        console.warn(data && data.message ? data.message
+                                         : 'Round is not complete yet');
     });
 
     socket.on('redirect_event', function (url) {
@@ -450,13 +532,12 @@
     if (verdictPeekBtn) {
         verdictPeekBtn.addEventListener('click', function () { sendVerdict('peek'); });
     }
+    if (peekBtn) {
+        peekBtn.addEventListener('click', peekAnswer);
+    }
 
     // Session master only: wire the control panel to the socket.
     if (cfg.controls) {
-        var applyBtn = document.getElementById('apply-background-btn');
-        if (applyBtn) {
-            applyBtn.addEventListener('click', sendBackgroundChange);
-        }
         var startBtn = document.getElementById('start-session-btn');
         if (startBtn) {
             startBtn.addEventListener('click', startSession);

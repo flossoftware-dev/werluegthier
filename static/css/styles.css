@@ -28,10 +28,9 @@ body {
     min-height: 100vh;
     display: flex;
     flex-direction: column;
-    transition: background-color 0.5s ease, filter 0.3s ease;
 }
 
-/* Background container - dynamic backgrounds are applied here */
+/* Content container */
 #dynamic-background {
     width: 100%;
     min-height: 60vh;
@@ -39,22 +38,12 @@ body {
     display: flex;
     align-items: center;
     justify-content: center;
-    transition: background-color 0.5s ease;
 }
 
-/* Default stage 1 (can be overridden via class) */
+/* Stage gradient - the static page background */
 .background-stage1 {
     background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
 }
-
-/* Background color classes - dynamically applied */
-.bg-color-red { background-color: #e74c3c; }
-.bg-color-blue { background-color: #3498db; }
-.bg-color-green { background-color: #27ae60; }
-.bg-color-purple { background-color: #8e44ad; }
-.bg-color-orange { background-color: #e67e22; }
-.bg-color-dark { background-color: #2c3e50; }
-.bg-color-light { background-color: #ecf0f1; }
 
 /* User dashboard card styles */
 .connected-users {
@@ -99,24 +88,6 @@ body {
     text-align: center;
 }
 
-/* Background selector styles */
-.background-selector {
-    margin: 20px 0;
-    padding: 15px;
-    background: var(--bg-light);
-    border-radius: var(--border-radius);
-    border-left: 4px solid var(--secondary-color);
-}
-
-.background-selector select {
-    padding: 10px 15px;
-    font-size: 16px;
-    border: 2px solid var(--secondary-color);
-    border-radius: 4px;
-    background: white;
-    cursor: pointer;
-}
-
 .session-control-buttons {
     display: flex;
     gap: 10px;
@@ -143,10 +114,17 @@ body {
     color: white;
 }
 
-.btn-primary:hover {
+.btn-primary:not(:disabled):hover {
     background: #2980b9;
     transform: translateY(-2px);
     box-shadow: 0 4px 12px rgba(52,152,219,0.4);
+}
+
+/* Buttons that wait for a precondition (the next-turn gate) stay dimmed
+   and do not react to hover. */
+.btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
 }
 
 .btn-accent {
@@ -206,19 +184,8 @@ body {
     }
 }
 
-/* Animations for background transitions */
-@keyframes backgroundPulse {
-    0% { opacity: 1; }
-    50% { opacity: 0.8; }
-    100% { opacity: 1; }
-}
-
-.background-changing {
-    animation: backgroundPulse 2s ease-in-out infinite;
-}
-
 /* =====================================================
-   Session stage elements (added with realtime backgrounds)
+   Session stage elements
    ===================================================== */
 .stage {
     padding: 60px 20px 20px;
@@ -234,29 +201,6 @@ body {
     box-shadow: var(--box-shadow);
 }
 
-.background-status {
-    padding: 8px 12px;
-    background: var(--primary-color);
-    color: var(--text-light);
-    border-radius: 4px;
-    font-size: 0.9em;
-}
-
-.background-selector-row {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    margin: 10px 0;
-}
-
-.background-selector input[type="color"] {
-    width: 90px;
-    height: 36px;
-    border: 2px solid var(--secondary-color);
-    border-radius: 4px;
-    cursor: pointer;
-}
-
 .login-page {
     align-items: center;
     justify-content: center;
@@ -269,6 +213,14 @@ body {
     padding: 20px;
     border-radius: var(--border-radius);
     box-shadow: var(--box-shadow);
+}
+
+/* The two login buttons share one row inside the login form. */
+.login-buttons {
+    display: flex;
+    gap: 10px;
+    justify-content: center;
+    margin-top: 10px;
 }
 
 .error {
@@ -294,21 +246,14 @@ body {
     margin: 10px 0;
 }
 
-.question-row input[type="text"] {
+.question-row input[type="text"],
+.question-row select {
     flex: 1;
     padding: 10px 15px;
     font-size: 16px;
     border: 2px solid var(--secondary-color);
     border-radius: 4px;
     background: white;
-}
-
-.question-display {
-    text-align: center;
-    color: white;
-    font-size: 1.6em;
-    margin-bottom: 15px;
-    animation: fadeIn 0.5s ease;
 }
 
 .vote-options {
@@ -437,7 +382,9 @@ body {
     font-size: 0.72em;
     text-transform: uppercase;
     letter-spacing: 0.5px;
-    color: var(--secondary-color);
+    /* Darker blue than --secondary-color: small text on the light tile
+       needs the higher contrast to stay readable (WCAG AA). */
+    color: #21618c;
 }
 
 /* Game credits, directly below the name of the participant. */
@@ -503,21 +450,8 @@ body {
 }
 
 /* =====================================================
-    Round-based game: turn highlight, judgments, answer bar
+    Round-based game: judgments, answer bar
     ===================================================== */
-.turn-headline {
-    color: white;
-    font-size: 1.8em;
-    margin: 10px 0 4px;
-    text-shadow: 0 2px 6px rgba(0, 0, 0, 0.4);
-    min-height: 1.2em;
-}
-
-/* The master panel is light, so the headline needs a dark variant. */
-.turn-headline-on-light {
-    color: var(--text-dark);
-    text-shadow: none;
-}
 
 /* The rectangle of the participant whose turn it is. */
 .arena-tile.arena-turn {
@@ -525,12 +459,15 @@ body {
     box-shadow: 0 0 0 3px rgba(243, 156, 18, 0.55), var(--box-shadow);
 }
 
-/* Judgment of a judging participant, below the credits. */
+/* Judgment of a judging participant and the answer of the turnuser,
+   below the credits. Long answers are clamped so the tile keeps size. */
 .arena-verdict {
     font-size: 0.72em;
     font-weight: 700;
     line-height: 1.15;
     min-height: 1em;
+    max-height: 4.6em;
+    overflow: hidden;
     word-break: break-word;
 }
 
@@ -538,7 +475,8 @@ body {
 .arena-tile.arena-verdict-peek { border-color: #e74c3c; }
 
 .arena-tile.arena-verdict-ok .arena-verdict { color: var(--success-color); }
-.arena-tile.arena-verdict-peek .arena-verdict { color: #e74c3c; }
+/* Darker red than the border: small text needs more contrast on the tile. */
+.arena-tile.arena-verdict-peek .arena-verdict { color: #c0392b; }
 
 .player-panel,
 .judge-panel {
@@ -568,6 +506,33 @@ body {
     margin: 4px 0;
 }
 
+/* The turnuser may look up the solution of the broadcasted question. */
+.peek-row {
+    display: flex;
+    justify-content: center;
+    margin-top: 8px;
+}
+
+.peek-btn {
+    padding: 8px 16px;
+    font-size: 0.9em;
+}
+
+.peek-display {
+    margin: 10px auto 0;
+    max-width: 640px;
+    padding: 10px 14px;
+    border-radius: var(--border-radius);
+    background: rgba(0, 0, 0, 0.25);
+    color: var(--text-light);
+    text-align: center;
+    font-size: 0.95em;
+}
+
+.peek-line + .peek-line {
+    margin-top: 4px;
+}
+
 .verdict-buttons {
     display: flex;
     gap: 12px;
@@ -587,13 +552,22 @@ body {
 
 .answer-log {
     margin-top: 8px;
-    text-align: left;
-    font-size: 0.9em;
+    text-align: center;
+    font-size: 1.05em;
     color: var(--text-light);
 }
 
 .answer-line {
     padding: 2px 0;
+    font-weight: 600;
+}
+
+/* The alert that a participant peeked at the solution, shown in the
+   master's answer log. Dark amber keeps the contrast on the light panel. */
+.peek-alert-line {
+    padding: 2px 0;
+    color: #a04000;
+    font-style: italic;
 }
 
 /* =====================================================
@@ -620,12 +594,6 @@ body {
     font-size: 2.8em;
     text-shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
     animation: pulseGlow 2.4s ease-in-out infinite;
-}
-
-.session-started-note {
-    margin: 0;
-    color: rgba(255, 255, 255, 0.85);
-    font-size: 1em;
 }
 
 @keyframes pulseGlow {

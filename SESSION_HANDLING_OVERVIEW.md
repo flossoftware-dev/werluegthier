@@ -42,7 +42,8 @@ Run the functional checks with:
 Server to client: `update_users`, `update_background`, `update_question`,
 `update_votes`, `update_ready`, `update_credits`, `update_turn`,
 `update_verdicts`, `redirect_event`, plus the master-only
-`session_not_ready`, `receive_answer` and `rate_limited`.
+`session_not_ready`, `next_turn_rejected`, `receive_answer` and
+`rate_limited`.
 
 Client to server: `current_background` (ask for the stage), `change_background`,
 `question`, `vote`, `set_ready`, `start_sessions`, `submit_answer`,
@@ -55,21 +56,35 @@ On `start_sessions` the turn order is set (non-admin participants, join order),
 replaced by the round mechanics:
 
 * The rectangle of the participant whose turn it is is highlighted yellow
-  (`.arena-turn`) and every session sees the headline `<username> ist dran`.
-* `question` reaches **only** the participant whose turn it is (`to=sid_of(...)`).
-  A newcomer mid-round receives the question only if they are up.
+  (`.arena-turn`); there is no separate text headline for the turn.
+* `question` is broadcast to **every** client (`broadcast=True`) and replaces
+  their headline; a newcomer mid-round receives the current question on connect.
 * The player up sees a text input (`#answer-input`) and sends the answer with
-  `submit_answer`; it is routed to the session master only (`receive_answer`),
-  max `ANSWER_MAX_LEN` (500) characters.
+  `submit_answer`; it is broadcast (`receive_answer`) and shown in the verdict
+  slot (`.arena-verdict`) of the answering participant's arena rectangle -
+  max `ANSWER_MAX_LEN` (500) characters. The master's question panel keeps a
+  copy in its answer log (`#answer-log`).
 * Everybody else sees two judgment buttons (`#verdict-ok-btn`,
   `#verdict-peek-btn`); `set_verdict` accepts only `'ok'` and `'peek'` and the
   player whose turn it is may not judge themself. Verdicts are broadcast with
   `update_verdicts` and shown below each participant's credits, colouring the
   tile border green (`arena-verdict-ok`) or red (`arena-verdict-peek`).
+* The player up may look up the solution of the current question
+  (`peek_answer`); the answer and its trivia come back privately as
+  `peek_result`. The session master receives a `peek_alert` (username +
+  question) and sees it in the answer log of the question panel.
 * `next_turn` is session master only; it moves the turn on and clears
-  `verdicts` and `answers` of the finished round.
+  `verdicts` and `answers` of the finished round. It is gated: the turn
+  passes only when the turnuser answered and every other connected
+  participant placed a judgment, otherwise the master receives
+  `next_turn_rejected` naming the participants whose action is missing.
+  The master's button (`#next-turn-btn`) starts disabled and the client
+  enables it only for a complete round (`.btn:disabled` in `styles.css`);
+  a tab that reloads mid-round receives the running answer on connect, so
+  the gate survives the refresh.
 
-Covered by `test_round_based_game_flow`.
+Covered by `test_round_based_game_flow` and
+`test_next_turn_is_gated_on_a_complete_round`.
 
 ## Ready / unready
 
@@ -126,6 +141,8 @@ and `Cache-Control: no-store` on every response.
 * Readiness is keyed by username, so two tabs under the same name share one flag.
 * `set_ready` has no rate limit or payload whitelist (unlike `change_background`).
 * `usersession.html` has no ready button - readiness is a pre-start gate.
+* If the turnuser disconnects before answering, the round can never be
+  completed and `next_turn` keeps rejecting - there is no skip yet.
 * `clientside_templates/client.ts` hardcodes a username and is wired to nothing.
 * `app.py.bak` and `templates/sessionmaster.html.bak` are stale pre-rewrite copies
   (git-ignored); the real history is in git.
@@ -135,7 +152,7 @@ and `Cache-Control: no-store` on every response.
 | File | Purpose |
 |------|---------|
 | `app.py` | Flask backend, state, Socket.IO handlers |
-| `test_session_handling.py` | 13 functional checks, no browser or server needed |
+| `test_session_handling.py` | 21 functional checks, no browser or server needed |
 | `templates/index.html` | login |
 | `templates/loggedin.html` | player dashboard + ready button |
 | `templates/sessionmaster.html` | master control panel |

@@ -9,11 +9,9 @@
     <div class="connection-status disconnected" id="connection-status">offline</div>
 
     <div class="username-badge">{{ username }}</div>
-    <div class="background-status" id="background-status">Current stage: {{ background.background }} {{ background.value }}</div>
 
     <div id="dynamic-background" class="background-stage1">
         <div class="content-display">
-            <div class="question-display" id="question-display">Waiting for the session master...</div>
             <div class="vote-options">
                 <button class="vote-btn" data-option="A" type="button">A</button>
                 <button class="vote-btn" data-option="B" type="button">B</button>
@@ -35,6 +33,7 @@
     window.werluegthier = {
         username: "{{ username }}",
         user_id: "{{ session['user_id'] }}",
+        master: "{{ session_master }}",
         controls: false
     };
 </script>
