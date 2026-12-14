@@ -31,6 +31,12 @@
     var verdictPeekBtn = document.getElementById('verdict-peek-btn');
     var answerLogEl = document.getElementById('answer-log');
     var nextTurnBtn = document.getElementById('next-turn-btn');
+    var answerVerdictStatusEl = document.getElementById('answer-verdict-status');
+    var answerCorrectBtn = document.getElementById('answer-correct-btn');
+    var answerWrongBtn = document.getElementById('answer-wrong-btn');
+    var checkBtn = document.getElementById('check-answer-btn');
+    var answerVerdictControlsEl = document.getElementById('answer-verdict-controls');
+    var answerVerdictRowEl = document.getElementById('answer-verdict-row');
     var peekBtn = document.getElementById('peek-btn');
     var peekDisplayEl = document.getElementById('peek-display');
 
@@ -59,6 +65,14 @@
     var lastAnswer = null;    // text of the current answer
     var answerOwner = null;   // username of the participant who answered
     var lastUsers = [];       // connected users as the server reported them
+    // The master's factual verdict on the running answer:
+    // true (correct), false (wrong) or null (not judged yet). The
+    // next-turn gate stays closed until the verdict is set.
+    var answerCorrect = null;
+    // The master pressed "Prüfen": the correct answer of the current
+    // question was revealed privately, which unlocks the Richtig/Falsch
+    // selector on the master's page.
+    var solutionRevealed = false;
 
     // Re-space the ring whenever the arena is resized or the window changes.
     if (window.addEventListener) {
@@ -169,6 +183,65 @@
         lastVerdicts = (data && data.verdicts) ? data.verdicts : {};
         paintVerdicts();
         refreshNextTurnBtn();
+    }
+
+    function renderAnswerVerdict(data) {
+        // The master's factual verdict on the running answer; the next-turn
+        // gate stays closed until it is set (null), so the button and the
+        // status line follow the server value.
+        answerCorrect = (data && typeof data.correct === 'boolean')
+                        ? data.correct : null;
+        if (answerVerdictStatusEl) {
+            answerVerdictStatusEl.textContent = answerCorrect === null
+                ? 'offen' : (answerCorrect ? 'Korrekt' : 'Falsch');
+            answerVerdictStatusEl.className = answerCorrect === null
+                ? 'verdict-status-open'
+                : (answerCorrect ? 'verdict-status-correct'
+                                 : 'verdict-status-wrong');
+        }
+        // The active button shows the set verdict in its verdict colour.
+        if (answerCorrectBtn) {
+            answerCorrectBtn.classList.toggle('active', answerCorrect === true);
+        }
+        if (answerWrongBtn) {
+            answerWrongBtn.classList.toggle('active', answerCorrect === false);
+        }
+        refreshVerdictSelector();
+        refreshNextTurnBtn();
+    }
+
+    function refreshVerdictSelector() {
+        // The Richtig/Falsch selector stays hidden until the master pressed
+        // "Prüfen" (the solution was revealed) or a verdict is already set,
+        // so a reloaded tab with a set verdict shows it again right away.
+        var visible = solutionRevealed || answerCorrect !== null;
+        if (answerVerdictControlsEl) {
+            answerVerdictControlsEl.hidden = !visible;
+        }
+        if (answerVerdictRowEl) {
+            answerVerdictRowEl.hidden = !visible;
+        }
+    }
+
+    function renderSolution(data) {
+        // The "Prüfen" click: the correct answer from the question bank is
+        // shown to the session master only. It lands in the answer log of
+        // the master's question panel and unlocks the Richtig/Falsch
+        // selector, so the master can compare the answer before judging.
+        solutionRevealed = true;
+        refreshVerdictSelector();
+        if (!answerLogEl) { return; }
+        var stale = answerLogEl.querySelectorAll('.solution-line');
+        for (var s = 0; s < stale.length; s++) {
+            stale[s].parentNode.removeChild(stale[s]);
+        }
+        var line = document.createElement('div');
+        line.className = 'solution-line';
+        line.textContent = (data && data.answer)
+            ? 'Richtige Antwort: ' + data.answer
+            : 'Keine Lösung für diese Frage hinterlegt.';
+        answerLogEl.appendChild(line);
+        answerLogEl.style.display = '';
     }
 
     function renderTurn(data) {
@@ -336,13 +409,17 @@
         }
         paintVerdicts();
         // A new question drops the server-side answer too, so the master's
-        // next-turn gate has to close again.
+        // next-turn gate has to close again - and the revealed solution of
+        // the finished round disappears with it.
+        solutionRevealed = false;
+        refreshVerdictSelector();
         refreshNextTurnBtn();
     }
 
     function roundComplete() {
-        // The master may pass the turn only once the turnuser answered and
-        // every other participant placed their judgment.
+        // The master may pass the turn only once the turnuser answered,
+        // every other participant placed their judgment and the master
+        // judged the answer as correct or wrong.
         if (!turnUser || !lastAnswer || answerOwner !== turnUser) {
             return false;
         }
@@ -351,6 +428,7 @@
             if (name === masterName || name === turnUser) { continue; }
             if (!lastVerdicts[name]) { return false; }
         }
+        if (answerCorrect === null) { return false; }
         return true;
     }
 
@@ -359,7 +437,7 @@
         var complete = roundComplete();
         nextTurnBtn.disabled = !complete;
         nextTurnBtn.title = complete
-            ? '' : 'Warte auf Antwort und alle Urteile';
+            ? '' : 'Warte auf Antwort, alle Urteile und das Antworturteil';
     }
 
     function renderQuestion(data) {
@@ -419,6 +497,67 @@
             return;
         }
         socket.emit('set_verdict', { verdict: verdict });
+    }
+
+    function sendAnswerVerdict(correct) {
+        // Session master only: the factual verdict on the answer of the
+        // round; the server drops it from anyone else - and until the
+        // master pressed "Prüfen" (checkAnswer).
+        if (!socket.connected) {
+            console.warn('Not connected, answer verdict not sent');
+            return;
+        }
+        socket.emit('set_answer_verdict', { correct: correct });
+    }
+
+    function checkAnswer() {
+        // Session master only: reveals the correct answer of the current
+        // question privately (solution_reveal) and unlocks the Richtig/Falsch
+        // selector; the server drops the request from anyone else.
+        if (!socket.connected) {
+            console.warn('Not connected, answer not checked');
+            return;
+        }
+        socket.emit('check_answer', {});
+    }
+
+    function fmtPoints(points) {
+        // '+' before positive point values, negative values keep their sign.
+        return (typeof points === 'number' && points > 0 ? '+' : '')
+               + (points || 0);
+    }
+
+    function renderRoundScored(data) {
+        // The scoring summary of the finished round lands in the answer log
+        // of the master's question panel; the credits themselves arrive with
+        // the update_credits broadcast right before.
+        if (!answerLogEl || !data) { return; }
+        var line = document.createElement('div');
+        line.className = 'round-scored-line';
+        var text;
+        if (data.correct === false) {
+            text = data.turnuser + ' lag falsch: ' + fmtPoints(data.turn_points);
+        } else {
+            text = data.turnuser + (data.peeked
+                                    ? ' lag richtig (nachgeschaut): '
+                                    : ' lag richtig: ')
+                   + fmtPoints(data.turn_points);
+        }
+        var judges = data.judge_points || {};
+        var names = [];
+        for (var name in judges) {
+            if (judges.hasOwnProperty(name)) { names.push(name); }
+        }
+        if (names.length) {
+            var parts = [];
+            for (var i = 0; i < names.length; i++) {
+                parts.push(names[i] + ': ' + fmtPoints(judges[names[i]]));
+            }
+            text += '  |  Richter ' + parts.join(', ');
+        }
+        line.textContent = text;
+        answerLogEl.appendChild(line);
+        answerLogEl.style.display = '';
     }
 
     function peekAnswer() {
@@ -490,9 +629,12 @@
     socket.on('update_credits', renderCredits);
     socket.on('update_turn', renderTurn);
     socket.on('update_verdicts', renderVerdicts);
+    socket.on('update_answer_verdict', renderAnswerVerdict);
+    socket.on('solution_reveal', renderSolution);
     socket.on('receive_answer', renderAnswer);
     socket.on('peek_result', renderPeek);
     socket.on('peek_alert', renderPeekAlert);
+    socket.on('round_scored', renderRoundScored);
     socket.on('session_not_ready', function (data) {
         console.warn(data && data.message ? data.message : 'Session not ready yet');
     });
@@ -544,6 +686,19 @@
         }
         if (questionBtn) {
             questionBtn.addEventListener('click', sendQuestion);
+        }
+        if (checkBtn) {
+            checkBtn.addEventListener('click', checkAnswer);
+        }
+        if (answerCorrectBtn) {
+            answerCorrectBtn.addEventListener('click', function () {
+                sendAnswerVerdict(true);
+            });
+        }
+        if (answerWrongBtn) {
+            answerWrongBtn.addEventListener('click', function () {
+                sendAnswerVerdict(false);
+            });
         }
         if (nextTurnBtn) {
             nextTurnBtn.addEventListener('click', function () {

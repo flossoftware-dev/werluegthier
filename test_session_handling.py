@@ -55,6 +55,9 @@ def reset_clients():
     app_module.turn_index = 0
     app_module.verdicts.clear()
     app_module.answers.clear()
+    app_module.peeked_users.clear()
+    app_module.answer_correct = None
+    app_module.answer_checked = False
 
 
 def drain(test_client, name=None):
@@ -514,10 +517,48 @@ def test_round_based_game_flow():
     player1.emit('set_verdict', {'verdict': 'peek'})
     assert not events_of(drain(player1), 'update_verdicts')
 
-    # The master passes the turn; the judgments of the round are cleared.
+    # Without the master's Korrekt/Falsch verdict the round is not
+    # complete and no credits are awarded.
     admin.emit('next_turn', {})
-    turns = events_of(drain(admin), 'update_turn')
+    got = events_of(drain(admin), 'next_turn_rejected')
+    assert got and 'Korrekt/Falsch' in got[-1]['message'], got
+
+    # The master must press "Prüfen" first: until the answer was checked
+    # (and the solution revealed to the master), the verdict is dropped.
+    admin.emit('set_answer_verdict', {'correct': True})
+    for test_client in (admin, player1, player2):
+        assert not events_of(drain(test_client), 'update_answer_verdict'), \
+            test_client
+
+    # The check reveals the stored solution privately to the master. This
+    # question is not in the bank, so the stored answer stays empty.
+    admin.emit('check_answer', {})
+    reveal = events_of(drain(admin), 'solution_reveal')
+    assert reveal and \
+        reveal[-1]['question'] == 'Hauptstadt von Deutschland?', reveal
+    assert reveal[-1]['answer'] == '', reveal
+    for test_client in (player1, player2):
+        assert not events_of(drain(test_client), 'solution_reveal'), \
+            test_client
+
+    # The master judges the answer; everybody sees the verdict.
+    admin.emit('set_answer_verdict', {'correct': True})
+    for test_client in (admin, player1, player2):
+        got = events_of(drain(test_client), 'update_answer_verdict')
+        assert got and got[-1]['correct'] is True, (test_client, got)
+
+    # Now the master passes the turn; the round is scored first, then the
+    # judgments of the round are cleared.
+    admin.emit('next_turn', {})
+    packets = drain(admin)
+    turns = events_of(packets, 'update_turn')
     assert turns and turns[-1]['turn'] == 'player2', turns
+    scored = events_of(packets, 'round_scored')
+    assert scored and scored[-1]['turnuser'] == 'player1', scored
+    # Case B, correct and nobody peeked: +100 for the turnuser; the single
+    # judge voted 'ok' (matching) and gains +40.
+    assert app_module.credits.get('player1') == 100, app_module.credits
+    assert app_module.credits.get('player2') == 40, app_module.credits
     got = events_of(drain(player2), 'update_verdicts')
     assert got and got[-1]['verdicts'] == {}, got
 
@@ -545,6 +586,12 @@ def test_next_turn_is_gated_on_a_complete_round():
     player1.emit('set_ready', {'ready': True})
     player2.emit('set_ready', {'ready': True})
     admin.emit('start_sessions')
+    for test_client in (admin, player1, player2):
+        drain(test_client)
+
+    # The master asks the question the round is about. Without a question the
+    # "Prüfen" button has nothing to reveal, so the check would stay silent.
+    admin.emit('question', {'question': 'Hauptstadt von Deutschland?'})
     for test_client in (admin, player1, player2):
         drain(test_client)
 
@@ -581,20 +628,50 @@ def test_next_turn_is_gated_on_a_complete_round():
     for test_client in (admin, player2, reloaded):
         drain(test_client)
 
-    # Every action is in -> the master may pass the turn.
+    # Every participant action is in, but the master has not judged the
+    # answer yet -> still rejected, now naming the missing verdict.
+    admin.emit('next_turn', {})
+    got = events_of(drain(admin), 'next_turn_rejected')
+    assert got, 'next_turn was not rejected'
+    assert 'Korrekt/Falsch' in got[-1]['message'], got[-1]
+    assert app_module.current_turn() == 'player1', app_module.turn_order
+
+    # The verdict only counts after the master pressed "Prüfen".
+    admin.emit('check_answer', {})
+    assert events_of(drain(admin), 'solution_reveal'), 'no solution_reveal'
+    admin.emit('set_answer_verdict', {'correct': True})
+    for test_client in (admin, player2, reloaded):
+        drain(test_client)
+
+    # Every action is in -> the master may pass the turn and the round is
+    # scored before the state is wiped.
     admin.emit('next_turn', {})
     packets = drain(admin)
     turns = events_of(packets, 'update_turn')
     assert turns and turns[-1]['turn'] == 'player2', turns
     assert not events_of(packets, 'next_turn_rejected'), packets
     assert app_module.current_turn() == 'player2', app_module.turn_order
+    # Correct, nobody peeked, but 'reloaded' judged 'peek': a fooled judge,
+    # so k = 1 -> turnuser 100 + 30; 'player2' saw the truth and gains +40.
+    scored = events_of(packets, 'round_scored')
+    assert scored and scored[-1]['k'] == 1, scored
+    assert scored[-1]['turn_points'] == 130, scored
+    assert app_module.credits.get('player1') == 130, app_module.credits
+    assert app_module.credits.get('player2') == 40, app_module.credits
+    assert app_module.credits.get('player3') == 0, app_module.credits
 
-    # The stage page ships the gate: the button starts disabled and the
-    # client reacts to a rejected turn change.
+    # The stage page ships the gate: the button starts disabled, the client
+    # reacts to a rejected turn change, offers the "Prüfen" check and the
+    # answer verdict that the check unlocks.
     stage = logged_in_http('admin').get('/adminsession').text
     assert re.search(r'id="next-turn-btn"[^>]*disabled', stage), \
         'next-turn button does not start disabled'
     assert "socket.on('next_turn_rejected'" in stage
+    assert 'check-answer-btn' in stage
+    assert 'answer-correct-btn' in stage
+    assert 'answer-wrong-btn' in stage
+    assert "socket.on('solution_reveal'" in stage
+    assert "socket.on('update_answer_verdict'" in stage
 
 
 def test_session_master_name_is_taken_from_the_login_input():
@@ -666,6 +743,162 @@ def test_peek_alert_reaches_the_session_master():
     assert not events_of(drain(player2), 'peek_alert')
 
 
+def test_answer_verdict_is_master_only():
+    """Only the session master may judge the answer, and everyone sees it."""
+    reset_clients()
+    admin = client('admin')
+    player1 = client('player1')
+    player2 = client('player2')
+    for test_client in (admin, player1, player2):
+        drain(test_client)
+
+    # A participant's verdict is dropped: no event reaches anyone.
+    player1.emit('set_answer_verdict', {'correct': True})
+    player2.emit('set_answer_verdict', {'correct': False})
+    for test_client in (admin, player1, player2):
+        assert not events_of(drain(test_client), 'update_answer_verdict'), \
+            test_client
+
+    # Only a strict boolean is accepted; strings and junk change nothing.
+    admin.emit('set_answer_verdict', {'correct': 'true'})
+    admin.emit('set_answer_verdict', 'not-a-dict')
+    for test_client in (admin, player1, player2):
+        assert not events_of(drain(test_client), 'update_answer_verdict'), \
+            test_client
+
+    # Before anyone judged: the check reveals the stored solution of the
+    # question privately to the master, and only then may the master pick
+    # the factual verdict. This question is not in the bank, so the stored
+    # answer stays empty.
+    admin.emit('question', {'question': 'Was ist 2 + 2?'})
+    admin.emit('check_answer', {})
+    got = events_of(drain(admin), 'solution_reveal')
+    assert got and \
+        got[-1]['question'] == 'Was ist 2 + 2?' and \
+        got[-1]['answer'] == '', got
+    assert app_module.answer_correct is None, 'verdict set before the check'
+
+    # The master's verdict is broadcast to everybody.
+    admin.emit('set_answer_verdict', {'correct': False})
+    for test_client in (admin, player1, player2):
+        got = events_of(drain(test_client), 'update_answer_verdict')
+        assert got and got[-1]['correct'] is False, (test_client, got)
+
+    # The verdict is only accepted after the master checked the answer; a
+    # new question closes the check again, so the next verdict is dropped.
+    admin.emit('question', {'question': 'Ist Gras grün?'})
+    for test_client in (admin, player1, player2):
+        drain(test_client)
+    admin.emit('set_answer_verdict', {'correct': True})
+    for test_client in (admin, player1, player2):
+        assert not events_of(drain(test_client), 'update_answer_verdict'), \
+            'verdict accepted without a prior check'
+    admin.emit('check_answer', {})
+    assert events_of(drain(admin), 'solution_reveal'), 'no solution_reveal'
+    admin.emit('set_answer_verdict', {'correct': True})
+    got = events_of(drain(admin), 'update_answer_verdict')
+    assert got and got[-1]['correct'] is True, got
+
+    # A reloaded master tab gets the verdict and the reveal replayed, so the
+    # gate and the unlocked selector survive the refresh. A genuinely new
+    # socket is needed here: client('admin') would hand back the cached
+    # connection, which already saw all events above.
+    fresh = socketio.test_client(app, auth={'username': 'admin',
+                                            'user_id': 'uid-admin'})
+    # One drain for both replays: drain() empties the whole queue, so a
+    # second call would only ever see what is left over.
+    packets = drain(fresh)
+    got = events_of(packets, 'update_answer_verdict')
+    assert got and got[-1]['correct'] is True, got
+    got = events_of(packets, 'solution_reveal')
+    assert got and got[-1]['question'] == 'Ist Gras grün?', got
+    fresh.disconnect()
+
+
+def test_scoring_case_a_wrong_answer():
+    """A factually wrong answer costs the turnuser 20 * J credits."""
+    reset_clients()
+    admin = client('admin')
+    player1 = client('player1')
+    player2 = client('player2')
+    player3 = client('player3')
+    for test_client in (admin, player1, player2, player3):
+        drain(test_client)
+
+    for test_client in (player1, player2, player3):
+        test_client.emit('set_ready', {'ready': True})
+    admin.emit('start_sessions')
+    for test_client in (admin, player1, player2, player3):
+        drain(test_client)
+
+    admin.emit('question', {'question': 'Ist die Erde eine Scheibe?'})
+    player1.emit('submit_answer', {'answer': 'Ja'})
+    player2.emit('set_verdict', {'verdict': 'peek'})
+    player3.emit('set_verdict', {'verdict': 'peek'})
+    for test_client in (admin, player1, player2, player3):
+        drain(test_client)
+
+    # Two judges (J = 2): the turnuser loses 40 (possibly below zero), every
+    # judge gains +20 - Case A does not weigh the peek judgments at all.
+    admin.emit('check_answer', {})
+    admin.emit('set_answer_verdict', {'correct': False})
+    admin.emit('next_turn', {})
+    scored = events_of(drain(admin), 'round_scored')
+    assert scored and scored[-1]['correct'] is False, scored
+    assert scored[-1]['j'] == 2 and scored[-1]['k'] == 0, scored
+    assert scored[-1]['turn_points'] == -40, scored
+    assert app_module.credits.get('player1') == -40, app_module.credits
+    assert app_module.credits.get('player2') == 20, app_module.credits
+    assert app_module.credits.get('player3') == 20, app_module.credits
+
+
+def test_scoring_case_b_correct_with_real_peek():
+    """Correct answer after a peek: base 40 plus 30 per fooled judge."""
+    reset_clients()
+    admin = client('admin')
+    player1 = client('player1')
+    player2 = client('player2')
+    player3 = client('player3')
+    for test_client in (admin, player1, player2, player3):
+        drain(test_client)
+
+    for test_client in (player1, player2, player3):
+        test_client.emit('set_ready', {'ready': True})
+    admin.emit('start_sessions')
+    for test_client in (admin, player1, player2, player3):
+        drain(test_client)
+
+    # A real bank question, so the peek finds a stored solution.
+    assert app_module.QUESTIONS, 'question bank is empty'
+    entry = app_module.QUESTIONS[0]
+    admin.emit('question', {'question': entry['question']})
+    for test_client in (admin, player1, player2, player3):
+        drain(test_client)
+
+    # The turnuser peeks and answers anyway.
+    player1.emit('peek_answer', {})
+    drain(player1)
+    player1.emit('submit_answer', {'answer': entry['answer']})
+    # player2 saw through the peek, player3 was fooled.
+    player2.emit('set_verdict', {'verdict': 'peek'})
+    player3.emit('set_verdict', {'verdict': 'ok'})
+    for test_client in (admin, player1, player2, player3):
+        drain(test_client)
+
+    # Correct + peeked -> base 40; one fooled judge (k = 1) -> +30 bonus for
+    # the turnuser; the matching judge gains +40, the fooled one nothing.
+    admin.emit('check_answer', {})
+    admin.emit('set_answer_verdict', {'correct': True})
+    admin.emit('next_turn', {})
+    scored = events_of(drain(admin), 'round_scored')
+    assert scored and scored[-1]['peeked'] is True, scored
+    assert scored[-1]['k'] == 1, scored
+    assert scored[-1]['turn_points'] == 70, scored
+    assert app_module.credits.get('player1') == 70, app_module.credits
+    assert app_module.credits.get('player2') == 40, app_module.credits
+    assert app_module.credits.get('player3') == 0, app_module.credits
+
+
 if __name__ == '__main__':
     tests = [test_login_routes,
              test_user_list_is_broadcast_to_everyone,
@@ -687,7 +920,10 @@ if __name__ == '__main__':
              test_round_based_game_flow,
              test_next_turn_is_gated_on_a_complete_round,
              test_session_master_name_is_taken_from_the_login_input,
-             test_peek_alert_reaches_the_session_master]
+             test_peek_alert_reaches_the_session_master,
+             test_answer_verdict_is_master_only,
+             test_scoring_case_a_wrong_answer,
+             test_scoring_case_b_correct_with_real_peek]
     failed = 0
     for test in tests:
         try:

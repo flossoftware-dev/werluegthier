@@ -32,6 +32,9 @@ Run the functional checks with:
 | `turn_order` / `turn_index` | play order (admin excluded) and the index of the participant whose turn it is |
 | `verdicts` | `username -> 'ok' or 'peek'`, judgments of the non-turn participants |
 | `answers` | `username -> answer text` of the participant whose turn it is |
+| `peeked_users` | set of turnusers that looked up the solution this round |
+| `answer_correct` | the master's factual verdict on the answer: `True`, `False` or `None` (unset) |
+| `answer_checked` | `False` until the session master pressed "Prüfen" (`check_answer`) for the current question; a new question and the turn pass reset it again |
 | `current_background` | `{'background': 'color' or 'class', 'value': ...}` |
 | `current_question` | the question currently on the stage |
 | `vote_counts` | `option -> votes` for the current question |
@@ -41,13 +44,15 @@ Run the functional checks with:
 
 Server to client: `update_users`, `update_background`, `update_question`,
 `update_votes`, `update_ready`, `update_credits`, `update_turn`,
-`update_verdicts`, `redirect_event`, plus the master-only
-`session_not_ready`, `next_turn_rejected`, `receive_answer` and
-`rate_limited`.
+`update_verdicts`, `update_answer_verdict`, `round_scored`, `redirect_event`,
+plus the master-only `session_not_ready`, `next_turn_rejected`,
+`receive_answer`, `peek_alert` and `rate_limited`; the private
+`peek_result` goes to the peeking turnuser only and the private
+`solution_reveal` (the Prüfen reveal) only to the requesting master socket.
 
 Client to server: `current_background` (ask for the stage), `change_background`,
 `question`, `vote`, `set_ready`, `start_sessions`, `submit_answer`,
-`set_verdict`, `next_turn`.
+`peek_answer`, `set_verdict`, `check_answer`, `set_answer_verdict`, `next_turn`.
 
 ## Round-based game
 
@@ -73,18 +78,60 @@ replaced by the round mechanics:
   (`peek_answer`); the answer and its trivia come back privately as
   `peek_result`. The session master receives a `peek_alert` (username +
   question) and sees it in the answer log of the question panel.
-* `next_turn` is session master only; it moves the turn on and clears
-  `verdicts` and `answers` of the finished round. It is gated: the turn
-  passes only when the turnuser answered and every other connected
-  participant placed a judgment, otherwise the master receives
-  `next_turn_rejected` naming the participants whose action is missing.
-  The master's button (`#next-turn-btn`) starts disabled and the client
-  enables it only for a complete round (`.btn:disabled` in `styles.css`);
-  a tab that reloads mid-round receives the running answer on connect, so
-  the gate survives the refresh.
+* Before judging, the master checks the answer with the "Prüfen" button
+  (`#check-answer-btn`, `check_answer`): the stored solution of the current
+  question from the question bank comes back privately as `solution_reveal`
+  - emitted without `broadcast`, so only the requesting master socket sees
+  it, never a participant - and sets `answer_checked`. The Richtig/Falsch
+  selector (`#answer-verdict-controls`) stays hidden until the check, and
+  `set_answer_verdict` is rejected while `answer_checked` is falsy, so the
+  master always compares the answer against the stored solution first.
+  A new question closes the check again; `answer_checked` is also reset on
+  session start/reset and when the turn passes.
+* `next_turn` is session master only; it scores the finished round (see below),
+  moves the turn on and clears `verdicts`, `answers`, `peeked_users` and
+  `answer_correct`. It is gated: the turn passes only when the turnuser
+  answered, every other connected participant placed a judgment **and** the
+  master set the Korrekt/Falsch verdict, otherwise the master receives
+  `next_turn_rejected` naming what is missing. The master's button
+  (`#next-turn-btn`) starts disabled and the client enables it only for a
+  complete round (`.btn:disabled` in `styles.css`); a tab that reloads
+  mid-round receives the running answer and the verdict on connect, so the
+  gate survives the refresh. A reloaded master tab additionally gets the
+  private `solution_reveal` replayed (when it is the master, the answer was
+  checked and a question is on the stage), so the unlocked Richtig/Falsch
+  selector reappears without checking again.
 
-Covered by `test_round_based_game_flow` and
-`test_next_turn_is_gated_on_a_complete_round`.
+## Scoring
+
+The master judges the answer factually with `#answer-correct-btn` /
+`#answer-wrong-btn` ("Richtig" / "Falsch"), which emit `set_answer_verdict`
+(only the master, only a strict boolean is accepted, and only after the
+master pressed "Prüfen" - see `answer_checked` above; everybody sees the
+verdict through `update_answer_verdict` and the status row
+`#answer-verdict-status`). When `next_turn` finally passes, `score_round()`
+awards the credits once with a fixed four-rule formula and broadcasts
+`update_credits` followed by `round_scored` (the client writes the summary
+into the answer log as a `.round-scored-line`):
+
+* `J` is the number of judges - all connected players minus the turnuser,
+  the session master being the referee and not a judge.
+* **Case A**, the answer was judged wrong: the turnuser loses `20 * J`
+  credits (may go negative), every judge gains `+20`. The peek judgments
+  are not weighed, `k` stays 0.
+* **Case B**, the answer was judged correct: the turnuser's base points are
+  `40` when they peeked at the solution and `100` otherwise. `k` counts the
+  judges whose judgment does not match the real peek state; the turnuser
+  gains `base_points + 30 * k`. Every judge who saw through the real peek
+  state (their `'ok'`/`'peek'` judgment matches) gains `+40`, a fooled judge
+  gains nothing.
+
+Covered by `test_round_based_game_flow`,
+`test_next_turn_is_gated_on_a_complete_round`,
+`test_answer_verdict_is_master_only` (including the Prüfen gate and the
+reconnect replay of the verdict and the private solution reveal),
+`test_scoring_case_a_wrong_answer` and
+`test_scoring_case_b_correct_with_real_peek`.
 
 ## Ready / unready
 
@@ -152,7 +199,7 @@ and `Cache-Control: no-store` on every response.
 | File | Purpose |
 |------|---------|
 | `app.py` | Flask backend, state, Socket.IO handlers |
-| `test_session_handling.py` | 21 functional checks, no browser or server needed |
+| `test_session_handling.py` | 24 functional checks, no browser or server needed |
 | `templates/index.html` | login |
 | `templates/loggedin.html` | player dashboard + ready button |
 | `templates/sessionmaster.html` | master control panel |

@@ -43,10 +43,11 @@ body {
     background: var(--bg-light);
 }
 
-/* 'Ready participants', the incoming answers and the vote tally are dark
-   text inside the light panel. */
+/* 'Ready participants', the incoming answers, the verdict status row and
+   the vote tally are dark text inside the light panel. */
 .session-master-panel .ready-count-row,
 .session-master-panel .answer-log,
+.session-master-panel .answer-verdict-row,
 .session-master-panel .vote-tally {
     color: var(--text-dark);
 }

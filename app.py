@@ -90,6 +90,11 @@ turn_order = []      # usernames in play order (session master excluded)
 turn_index = 0       # index into turn_order of the current player
 verdicts = {}        # 'ok' | 'peek' - judgment of a non-turn player
 answers = {}         # username: answer text of the current player
+peeked_users = set()   # turnusers that looked up the solution this round
+answer_correct = None  # master's factual verdict on the answer: True | False | None
+answer_checked = False  # master pressed "Prüfen": the correct answer of the
+                        # current question was revealed to the master, which
+                        # unlocks the Richtig/Falsch selector
 # The current session master's name. 'admin' is the default; the login
 # page's master button replaces it with whatever name was typed in.
 SESSION_MASTER = 'admin'
@@ -154,9 +159,12 @@ def missing_round_actions():
 
 
 def round_is_complete():
-    """True if the round may be passed: the turnuser answered and every
-    other connected participant placed a judgment."""
+    """True if the round may be passed: the turnuser answered, every other
+    connected participant placed a judgment and the master judged the answer
+    as factually correct or wrong."""
     if not current_turn():
+        return False
+    if answer_correct is None:
         return False
     return not missing_round_actions()
 
@@ -167,6 +175,14 @@ def sid_of(username):
         if info[1] == username:
             return sid
     return None
+
+
+def solution_of(question):
+    """The stored solution of a question, '' when the bank has no entry."""
+    for entry in QUESTIONS:
+        if entry['question'] == question:
+            return entry.get('answer', '')
+    return ''
 
 
 def ensure_identity(username):
@@ -333,10 +349,12 @@ def inject_session_master():
 @socketio.on('start_sessions')
 def start_sessions_windows():
     """Start a session: only when every non-admin participant is ready."""
-    global turn_order, turn_index, current_question
+    global turn_order, turn_index, current_question, answer_correct
+    global answer_checked
     if not is_admin(request.sid):
+        who = sid_to_username.get(request.sid)
         logger.warning('start_sessions rejected: %s is not the session master'
-                       % (sid_to_username.get(request.sid)))
+                       % (who[1] if who else request.sid))
         return  # only the master may move all clients into the session
     # The session master does not have to be ready - only the players do.
     not_ready = [username for sid, (user_id, username)
@@ -360,9 +378,13 @@ def start_sessions_windows():
     turn_index = 0
     verdicts.clear()
     answers.clear()
+    peeked_users.clear()
+    answer_correct = None
+    answer_checked = False
     current_question = ''
     emit('update_turn', {'turn': current_turn()}, broadcast=True)
     emit('update_verdicts', {'verdicts': {}}, broadcast=True)
+    emit('update_answer_verdict', {'correct': None}, broadcast=True)
     for sid, (user_id, username) in list(sid_to_username.items()):
         if username == SESSION_MASTER:
             url = url_for('display_adminsession')
@@ -420,6 +442,16 @@ def handle_connect(auth=None):
         turn = current_turn()
         if turn and answers.get(turn):
             emit('receive_answer', {'username': turn, 'answer': answers[turn]})
+        # The master's factual verdict is replayed too, so a reloaded master
+        # tab keeps the next-turn gate open without judging the answer twice.
+        emit('update_answer_verdict', {'correct': answer_correct})
+        # The master's private solution reveal ("Prüfen") is replayed as
+        # well, so a reloaded master tab sees the correct answer again and
+        # the already unlocked Richtig/Falsch selector reappears.
+        if is_admin(request.sid) and answer_checked and current_question:
+            emit('solution_reveal',
+                 {'question': current_question,
+                  'answer': solution_of(current_question)})
         # Bring the newcomer up to the readiness the others already see.
         emit('update_ready', {'ready': list(ready_users)}, broadcast=True)
         # ...and up to the score board of the running session.
@@ -431,13 +463,15 @@ def handle_connect(auth=None):
 def broadcast_question(event):
     """Broadcast the current question to every client (session master only)."""
     if not is_admin(request.sid):
+        who = sid_to_username.get(request.sid)
         logger.warning('question rejected: %s is not the session master'
-                       % (sid_to_username.get(request.sid)))
+                       % (who[1] if who else request.sid))
         return
     text = sanitize_question(event)
     if text is None:
         return  # unexpected payloads are dropped, not forwarded
-    global current_question
+    global current_question, answer_correct
+    global answer_checked
     current_question = text
     # Every client receives the question; on their page it replaces
     # the headline.
@@ -445,6 +479,11 @@ def broadcast_question(event):
     # A new question means a new answer; the judgments of the round stay
     # until the master passes the turn.
     answers.clear()
+    # The peek state and the factual verdict belong to the finished round.
+    peeked_users.clear()
+    answer_correct = None
+    answer_checked = False
+    emit('update_answer_verdict', {'correct': None}, broadcast=True)
     # Reset the vote tally for the new question.
     vote_counts.clear()
     emit('update_votes', {'tally': {}}, broadcast=True)
@@ -506,6 +545,8 @@ def handle_peek_answer(event):
                  {'question': current_question,
                   'answer': entry.get('answer', ''),
                   'hints': list(entry.get('hints', []))})
+            # The scoring needs to know that this turnuser peeked.
+            peeked_users.add(username)
             master_sid = sid_of(SESSION_MASTER)
             if master_sid:
                 emit('peek_alert',
@@ -534,17 +575,140 @@ def handle_set_verdict(event):
     logger.info('%s judged %s: %s' % (username, current_turn(), verdict))
 
 
+@socketio.on('check_answer')
+def handle_check_answer(event):
+    """Session master only: reveal the correct answer of the current question.
+
+    The master clicks "Prüfen" before judging the round: the stored solution
+    from the question bank comes back privately (``solution_reveal``), so no
+    participant ever sees it, and only then is the Richtig/Falsch selector
+    unlocked on the master's page.
+    """
+    global answer_checked
+    if not is_admin(request.sid):
+        who = sid_to_username.get(request.sid)
+        logger.warning('check_answer rejected: %s is not the session master'
+                       % (who[1] if who else request.sid))
+        return
+    if not current_question:
+        return  # nothing is on the stage yet
+    answer_checked = True
+    # emit() without 'broadcast' reaches the requesting master only.
+    emit('solution_reveal',
+         {'question': current_question,
+          'answer': solution_of(current_question)})
+    logger.info('%s checked the answer of the round (turn: %s)'
+                % (SESSION_MASTER, current_turn()))
+
+
+@socketio.on('set_answer_verdict')
+def handle_set_answer_verdict(event):
+    """Session master only: judge whether the current answer is factually
+    correct or wrong - the scoring of the round depends on this verdict.
+
+    The verdict is only accepted after the master pressed "Prüfen"
+    (``check_answer``), so the master always compares the answer against the
+    stored solution before judging.
+    """
+    global answer_correct
+    if not is_admin(request.sid):
+        who = sid_to_username.get(request.sid)
+        logger.warning('answer verdict rejected: %s is not the session master'
+                       % (who[1] if who else request.sid))
+        return
+    if not answer_checked:
+        logger.warning('answer verdict rejected: the master has not '
+                       'checked the answer yet')
+        return
+    correct = event.get('correct') if isinstance(event, dict) else None
+    if not isinstance(correct, bool):
+        return  # only a strict True/False is accepted, everything else is dropped
+    answer_correct = correct
+    emit('update_answer_verdict', {'correct': answer_correct}, broadcast=True)
+    logger.info('%s judged the answer of %s as %s'
+                % (SESSION_MASTER, current_turn(),
+                   'correct' if answer_correct else 'wrong'))
+
+
+def score_round():
+    """Award the credits of the finished round with the fixed four-rule
+    formula (no streak or extra modifiers):
+
+    * J is the number of judges - the total players minus the turnuser, the
+      session master being the referee and not a judge.
+    * Case A, the master judged the answer factually wrong: the turnuser
+      loses ``20 * J`` credits (which may go negative), every judge gains
+      ``+20``. The peek judgments are not weighed, k stays 0.
+    * Case B, the master judged the answer factually correct: the turnuser's
+      base points are ``40`` when they peeked at the solution and ``100``
+      otherwise. ``k`` counts the judges whose judgment does not match the
+      actual peek state; the turnuser gains ``base_points + 30 * k``. Every
+      judge who saw through the real peek state (their judgment matches)
+      gains ``+40``, a fooled judge gains nothing.
+    """
+    turn = current_turn()
+    if turn is None or answer_correct is None:
+        return  # nothing to score without a round or a verdict
+    did_peek = turn in peeked_users
+    judges = [name for name in connected_users
+              if name != SESSION_MASTER and name != turn]
+    j = len(judges)
+    if answer_correct is False:
+        # Case A: factually wrong answer - the judges are not weighed.
+        turn_points = -20 * j
+        judge_points = {name: 20 for name in judges}
+        k = 0
+    else:
+        # Case B: factually correct answer - base points and fooled-judge bonus.
+        base_points = 40 if did_peek else 100
+        k = 0
+        judge_points = {}
+        for name in judges:
+            # A judgment matches the real peek state when the judge voted
+            # 'peek' and the player did peek - or voted 'ok' and the player
+            # did not peek. A matching judge sees through everything.
+            if (verdicts.get(name) == 'peek') == did_peek:
+                judge_points[name] = 40
+            else:
+                judge_points[name] = 0
+                k += 1
+        turn_points = base_points + 30 * k
+    credits[turn] = credits.get(turn, 0) + turn_points
+    for name, points in judge_points.items():
+        credits[name] = credits.get(name, 0) + points
+    emit('update_credits', {'credits': dict(credits)}, broadcast=True)
+    emit('round_scored',
+         {'turnuser': turn,
+          'correct': answer_correct,
+          'peeked': did_peek,
+          'turn_points': turn_points,
+          'judge_points': judge_points,
+          'k': k,
+          'j': j},
+         broadcast=True)
+    logger.info('round scored: %s %s%s -> %+d, k=%d, j=%d, judges %r'
+                % (turn, 'correct' if answer_correct else 'wrong',
+                   ' (peeked)' if did_peek else '', turn_points, k, j,
+                   judge_points))
+
+
 @socketio.on('next_turn')
 def handle_next_turn(event):
-    """Session master only: pass the turn once the round is complete."""
-    global turn_index
+    """Session master only: score the finished round and pass the turn."""
+    global turn_index, answer_correct
+    global answer_checked
     if not is_admin(request.sid):
         return
     if not turn_order:
         return
     if not round_is_complete():
         missing = missing_round_actions()
-        detail = ', '.join(missing)
+        reasons = []
+        if missing:
+            reasons.append(', '.join(missing))
+        if answer_correct is None:
+            reasons.append('the Korrekt/Falsch verdict on the answer')
+        detail = '; '.join(reasons)
         if not detail:
             detail = 'the answer and all judgments'
         emit('next_turn_rejected',
@@ -553,11 +717,17 @@ def handle_next_turn(event):
              to=request.sid)
         logger.warning('next turn rejected, still missing: %s' % detail)
         return
+    # The round is complete: award the credits before the state is wiped.
+    score_round()
     turn_index = (turn_index + 1) % len(turn_order)
     verdicts.clear()
     answers.clear()
+    peeked_users.clear()
+    answer_correct = None
+    answer_checked = False
     emit('update_turn', {'turn': current_turn()}, broadcast=True)
     emit('update_verdicts', {'verdicts': {}}, broadcast=True)
+    emit('update_answer_verdict', {'correct': None}, broadcast=True)
     logger.info('turn passed to %s' % current_turn())
 
 

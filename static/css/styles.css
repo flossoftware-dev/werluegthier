@@ -557,6 +557,13 @@ body {
     color: var(--text-light);
 }
 
+.answer-log {
+    margin-top: 8px;
+    text-align: center;
+    font-size: 1.05em;
+    color: var(--text-light);
+}
+
 .answer-line {
     padding: 2px 0;
     font-weight: 600;
@@ -568,6 +575,54 @@ body {
     padding: 2px 0;
     color: #a04000;
     font-style: italic;
+}
+
+/* The correct answer the session master revealed with "Prüfen", shown in
+   the master's answer log. Dark green keeps the contrast on the light panel. */
+.solution-line {
+    padding: 2px 0;
+    color: #1e6b30;
+    font-weight: 600;
+}
+
+/* The scoring summary of the finished round, appended to the master's
+   answer log right after the credits have been awarded. */
+.round-scored-line {
+    padding: 4px 0;
+    font-weight: 600;
+}
+
+/* Neutral grey for the master's 'Korrekt'/'Falsch' verdict buttons; the
+   active one takes the colour of the verdict it has set. */
+.btn-soft {
+    background: #7f8c8d;
+    color: white;
+}
+
+#answer-correct-btn.active { background: #27ae60; }
+#answer-wrong-btn.active { background: #c0392b; }
+
+/* Status row below the control buttons: the master's factual verdict on
+   the running answer. Colours stay readable on the light panel. */
+.answer-verdict-row {
+    margin-top: 10px;
+    text-align: center;
+    font-size: 1.05em;
+}
+
+.verdict-status-open {
+    color: #a04000;
+    font-weight: 600;
+}
+
+.verdict-status-correct {
+    color: #1e8449;
+    font-weight: 600;
+}
+
+.verdict-status-wrong {
+    color: #c0392b;
+    font-weight: 600;
 }
 
 /* =====================================================
