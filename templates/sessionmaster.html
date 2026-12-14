@@ -20,24 +20,15 @@
 
         <div class="ready-count-row">Ready participants: <span id="ready-count">0</span></div>
 
-        <div class="question-panel">
-            <h2>Current question</h2>
-            <div class="question-row">
-                <label for="question-input">Question</label>
-                <select id="question-input">
-                    <option value="">-- Bitte Frage auswählen --</option>
-                    {% for item in questions %}
-                    <option value="{{ item.question }}">{{ item.question }}</option>
-                    {% endfor %}
-                </select>
-            </div>
-            <div class="vote-tally" id="vote-tally">No votes yet</div>
-        </div>
-
+        <!-- Before the session starts the only action is "Start session":
+             the question panel and the broadcast button live on the stage
+             page, where the round actually runs. -->
         <div class="session-control-buttons">
-            <button class="btn btn-accent" id="start-session-btn" type="button">Start session with connected users</button>
-            <button class="btn btn-primary" id="broadcast-question-btn" type="button">Broadcast question</button>
+            <button class="btn btn-primary" id="start-session-btn" type="button">Start session with connected users</button>
         </div>
+        <!-- Visible reason why the session could not start (e.g. players
+             not ready); filled by the socket layer on 'session_not_ready'. -->
+        <p class="master-message" id="start-message" hidden></p>
     </div>
 </body>
 <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
@@ -47,8 +38,8 @@
         user_id: "{{ session['user_id'] }}",
         master: "{{ session_master }}",
         controls: true,
-        // 'control': pre-start page, the question panel stays hidden until
-        // the session was started (the stage page then shows it).
+        // 'control': pre-start page - only the start button lives here;
+        // the question panel runs on the stage page instead.
         page: 'control'
     };
 </script>

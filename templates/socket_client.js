@@ -37,20 +37,13 @@
     var checkBtn = document.getElementById('check-answer-btn');
     var answerVerdictControlsEl = document.getElementById('answer-verdict-controls');
     var answerVerdictRowEl = document.getElementById('answer-verdict-row');
+    var startMessageEl = document.getElementById('start-message');
     var peekBtn = document.getElementById('peek-btn');
     var peekDisplayEl = document.getElementById('peek-display');
 
-    // The question panel is only part of the running session: on the
-    // pre-start control page it stays hidden until the master starts the
-    // session, which redirects to the stage page.
-    var masterPanelEl = document.querySelector('.session-master-panel');
-    if (cfg.page === 'control' && masterPanelEl) {
-        var masterQuestionPanelEl = masterPanelEl.querySelector(
-            '.question-panel');
-        if (masterQuestionPanelEl) {
-            masterQuestionPanelEl.style.display = 'none';
-        }
-    }
+    // The control page carries only the player list, the ready counter and
+    // the start button: the question panel lives on the stage page, where
+    // the round actually runs.
 
     // The arena replaces the plain user list: one rectangle per connected
     // user, the sessionmaster fixed in the middle, the clients on a ring.
@@ -207,7 +200,7 @@
             answerWrongBtn.classList.toggle('active', answerCorrect === false);
         }
         refreshVerdictSelector();
-        refreshNextTurnBtn();
+        refreshMasterControls();
     }
 
     function refreshVerdictSelector() {
@@ -230,6 +223,9 @@
         // selector, so the master can compare the answer before judging.
         solutionRevealed = true;
         refreshVerdictSelector();
+        // With the solution revealed the "Prüfen" button has served its
+        // purpose and hides until the next answer arrives.
+        refreshMasterControls();
         if (!answerLogEl) { return; }
         var stale = answerLogEl.querySelectorAll('.solution-line');
         for (var s = 0; s < stale.length; s++) {
@@ -265,7 +261,7 @@
         }
         clearAnswer();
         paintArena();
-        refreshNextTurnBtn();
+        refreshMasterControls();
     }
 
     function renderAnswer(data) {
@@ -290,7 +286,7 @@
             answerLogEl.appendChild(line);
             answerLogEl.style.display = '';
         }
-        refreshNextTurnBtn();
+        refreshMasterControls();
     }
 
     function paintArena() {
@@ -380,6 +376,16 @@
         lastReady = data && data.ready ? data.ready : [];
         markReadyEntries();
         if (readyCountEl) { readyCountEl.textContent = lastReady.length; }
+        // Once every participant is ready again, the start hint vanishes.
+        if (startMessageEl && !startMessageEl.hidden && lastUsers.length) {
+            var everyoneReady = lastUsers.every(function (name) {
+                return name === masterName || lastReady.indexOf(name) !== -1;
+            });
+            if (everyoneReady) {
+                startMessageEl.hidden = true;
+                startMessageEl.textContent = '';
+            }
+        }
         readyState = lastReady.indexOf(cfg.username) !== -1;
         if (readyStatusEl) {
             readyStatusEl.textContent = readyState ? 'Ready' : 'Not ready yet';
@@ -413,7 +419,7 @@
         // the finished round disappears with it.
         solutionRevealed = false;
         refreshVerdictSelector();
-        refreshNextTurnBtn();
+        refreshMasterControls();
     }
 
     function roundComplete() {
@@ -438,6 +444,32 @@
         nextTurnBtn.disabled = !complete;
         nextTurnBtn.title = complete
             ? '' : 'Warte auf Antwort, alle Urteile und das Antworturteil';
+    }
+
+    // Context-aware control visibility for the session master: each button
+    // only appears while it makes sense for the running round.
+    //   no answer yet       -> Broadcast question only
+    //   answer on the table -> Prüfen + the (disabled) next-turn gate
+    //   solution revealed   -> the Richtig/Falsch selector takes over
+    // The enabled state of the next-turn gate is handled by
+    // refreshNextTurnBtn.
+    function refreshMasterControls() {
+        var answerPending = !!lastAnswer && answerOwner === turnUser;
+        if (questionBtn) {
+            // A new question is only broadcast between rounds; while an
+            // answer waits for its judgment the round owns the panel.
+            questionBtn.hidden = answerPending;
+        }
+        if (checkBtn) {
+            // Prüfen only makes sense while an answer waits for its check.
+            checkBtn.hidden = !(answerPending && !solutionRevealed);
+        }
+        if (nextTurnBtn) {
+            // The gate appears with the first answer of the round and stays
+            // visible (disabled) until the round is complete.
+            nextTurnBtn.hidden = !answerPending;
+        }
+        refreshNextTurnBtn();
     }
 
     function renderQuestion(data) {
@@ -636,7 +668,15 @@
     socket.on('peek_alert', renderPeekAlert);
     socket.on('round_scored', renderRoundScored);
     socket.on('session_not_ready', function (data) {
-        console.warn(data && data.message ? data.message : 'Session not ready yet');
+        var message = (data && data.message) ? data.message
+                                             : 'Session not ready yet';
+        console.warn(message);
+        // The master gets a visible reason next to the start button,
+        // not just a console line.
+        if (startMessageEl) {
+            startMessageEl.textContent = message;
+            startMessageEl.hidden = false;
+        }
     });
     // The server refused to pass the turn: the round is not complete yet.
     // The button is already disabled, so this only surfaces the reason.
@@ -705,5 +745,9 @@
                 socket.emit('next_turn', {});
             });
         }
+        // Paint the initial control state once, before the server replay
+        // arrives: with no answer on the table only the broadcast button
+        // may be visible.
+        refreshMasterControls();
     }
 })();

@@ -41,9 +41,12 @@
 
         <div class="session-control-buttons">
             <button class="btn btn-primary" id="broadcast-question-btn" type="button">Broadcast question</button>
-            <button class="btn btn-soft" id="check-answer-btn" type="button">Prüfen</button>
+            <!-- Context-aware controls: Prüfen and the next-turn gate only
+                 appear once an answer is on the table (refreshMasterControls
+                 in socket_client.js). -->
+            <button class="btn btn-soft" id="check-answer-btn" type="button" hidden>Prüfen</button>
             <span id="answer-verdict-controls" hidden><button class="btn btn-soft" id="answer-correct-btn" type="button">Korrekt</button> <button class="btn btn-soft" id="answer-wrong-btn" type="button">Falsch</button></span>
-            <button class="btn btn-primary" id="next-turn-btn" type="button" disabled>Nächster Spieler</button>
+            <button class="btn btn-success" id="next-turn-btn" type="button" hidden disabled>Nächster Spieler</button>
         </div>
         <div class="answer-verdict-row" id="answer-verdict-row" hidden>
             Antworturteil:

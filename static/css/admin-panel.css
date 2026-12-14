@@ -14,20 +14,13 @@
     border-left: 4px solid var(--warning-color);
 }
 
-/* The master's question-broadcast button is accent-coloured */
-#broadcast-question-btn {
-    background: var(--accent-color);
-}
+/* The broadcast button keeps the shared .btn-primary blue: broadcasting a
+   question is the round's main action, not a destructive one. */
 
-#broadcast-question-btn:hover {
-    background: #c0392b;
-    transform: translateY(-2px);
-    box-shadow: 0 4px 12px rgba(231,76,60,0.4);
-}
-
-/* Admin connection indicator is distinct from the user one */
+/* Admin connection indicator is distinct from the user one. Dark amber
+   instead of the raw warning token: white labels need the contrast. */
 .admin-connection-status {
-    background: var(--warning-color);
+    background: #9c640c;
 }
 
 /* =====================================================
@@ -38,9 +31,13 @@
    the participant pages keep their white-on-gradient look.
    ===================================================== */
 
-/* Lift the white panel off the plain page background. */
+/* The master pages sit on the same blue-purple stage gradient as the
+   participant pages, so the white control panel floats on the familiar
+   'colourface' instead of a plain grey. Fixed attachment keeps the
+   gradient viewport-sized on the taller stage page. */
 body {
-    background: var(--bg-light);
+    background: var(--stage-gradient);
+    background-attachment: fixed;
 }
 
 /* 'Ready participants', the incoming answers, the verdict status row and
@@ -52,7 +49,7 @@ body {
     color: var(--text-dark);
 }
 
-/* The question panel needs a bit more separation from the white panel. */
+/* The question panel needs a bit more separation from the grey panel. */
 .session-master-panel .question-panel {
     background: #e2e8ea;
 }

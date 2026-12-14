@@ -4,11 +4,18 @@
 
 :root {
     --primary-color: #2c3e50;
-    --secondary-color: #3498db;
-    --accent-color: #e74c3c;
-    --success-color: #27ae60;
+    /* Darker than the classic palette: every coloured surface below carries
+       white labels, so the tokens need the contrast headroom for WCAG AA
+       (>= 4.5:1) instead of the bright default hues. */
+    --secondary-color: #2874a6;
+    --accent-color: #c0392b;
+    --success-color: #1e8449;
     --warning-color: #f39c12;
     --bg-light: #ecf0f1;
+    /* The blue-purple stage gradient, shared by the participant pages
+       (.background-stage1) and the session master pages, so the master UI
+       sits on the same 'colourface' as the running session. */
+    --stage-gradient: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
     --text-dark: #2c3e50;
     --text-light: #ecf0f1;
     --border-radius: 8px;
@@ -42,7 +49,7 @@ body {
 
 /* Stage gradient - the static page background */
 .background-stage1 {
-    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    background: var(--stage-gradient);
 }
 
 /* User dashboard card styles */
@@ -77,7 +84,10 @@ body {
     max-width: 800px;
     margin: 20px auto;
     padding: 30px;
-    background: rgba(255,255,255,0.95);
+    /* Mid cool grey instead of white: the white arena rectangles (and the
+       white participant rows) stand out clearly against it, while the dark
+       panel text stays WCAG-AA readable on the grey. */
+    background: #cfd8dc;
     border-radius: var(--border-radius);
     box-shadow: var(--box-shadow);
 }
@@ -115,21 +125,45 @@ body {
 }
 
 .btn-primary:not(:disabled):hover {
-    background: #2980b9;
+    background: #1f618d;
     transform: translateY(-2px);
-    box-shadow: 0 4px 12px rgba(52,152,219,0.4);
+    box-shadow: 0 4px 12px rgba(40,116,166,0.4);
 }
 
-/* Buttons that wait for a precondition (the next-turn gate) stay dimmed
-   and do not react to hover. */
+/* The next-turn gate is the round's positive completion action: green. */
+.btn-success {
+    background: var(--success-color);
+    color: white;
+}
+
+.btn-success:not(:disabled):hover {
+    background: #145a32;
+    transform: translateY(-2px);
+    box-shadow: 0 4px 12px rgba(30,132,73,0.4);
+}
+
+/* Buttons that wait for a precondition (the next-turn gate) stay dimmed,
+   desaturated and do not react to hover, so the disabled state is clearly
+   distinct from the enabled one. */
 .btn:disabled {
-    opacity: 0.5;
+    opacity: 0.55;
+    filter: saturate(0.5);
     cursor: not-allowed;
 }
 
 .btn-accent {
     background: var(--accent-color);
     color: white;
+}
+
+/* The visible reason next to the start button when the session could not
+   start (e.g. participants not ready). Dark amber reads on the white panel
+   and signals a warning without the accent red's alarm. */
+.master-message {
+    margin-top: 12px;
+    text-align: center;
+    color: #a04000;
+    font-weight: 600;
 }
 
 /* Connection status indicator */
@@ -278,9 +312,9 @@ body {
 }
 
 .vote-btn:hover {
-    background: #2980b9;
+    background: #1f618d;
     transform: translateY(-2px);
-    box-shadow: 0 4px 12px rgba(52,152,219,0.4);
+    box-shadow: 0 4px 12px rgba(40,116,166,0.4);
 }
 
 .vote-tally {
@@ -426,7 +460,7 @@ body {
 /* Ready participants turn green. */
 .arena-tile.arena-ready {
     background: var(--success-color);
-    border-color: #1e8449;
+    border-color: #145a32;
 }
 
 .arena-tile.arena-ready .arena-name { color: white; }
@@ -472,7 +506,7 @@ body {
 }
 
 .arena-tile.arena-verdict-ok { border-color: var(--success-color); }
-.arena-tile.arena-verdict-peek { border-color: #e74c3c; }
+.arena-tile.arena-verdict-peek { border-color: var(--accent-color); }
 
 .arena-tile.arena-verdict-ok .arena-verdict { color: var(--success-color); }
 /* Darker red than the border: small text needs more contrast on the tile. */
@@ -546,7 +580,7 @@ body {
 }
 
 .verdict-peek-btn {
-    background: #e74c3c;
+    background: var(--accent-color);
     color: white;
 }
 
@@ -595,11 +629,11 @@ body {
 /* Neutral grey for the master's 'Korrekt'/'Falsch' verdict buttons; the
    active one takes the colour of the verdict it has set. */
 .btn-soft {
-    background: #7f8c8d;
+    background: #5d6d6e;
     color: white;
 }
 
-#answer-correct-btn.active { background: #27ae60; }
+#answer-correct-btn.active { background: #1e8449; }
 #answer-wrong-btn.active { background: #c0392b; }
 
 /* Status row below the control buttons: the master's factual verdict on
