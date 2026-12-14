@@ -9,4 +9,4 @@ node_modules/
 
 # Secrets: app.py reads SESSION_SECRET_KEY from .env
 .env
-
+.json
